@@ -1,0 +1,258 @@
+# IneqSOS — exact sum-of-squares proofs for polynomial inequalities
+
+IneqSOS proves inequalities of the form **F ≥ 0** under polynomial conditions
+(a, b, c ≥ 0, a + b + c = 3, …) and returns an **exact, independently verified
+certificate**: F is written as a sum of squares (SOS), possibly weighted by the
+hypotheses and divided by a positive denominator.
+
+All coefficients are exact. Fractions stay fractions and radicals such as
+`sqrt(21)` stay symbolic. No floating-point number ever appears in a
+certificate, and each certificate is re-expanded and checked in exact
+arithmetic before it is reported.
+
+The search follows the **SUI method** (SUI Zhen-lin's `lpsos`), described in the
+article by Nguyễn Quốc Anh cited [below](#acknowledgements). The method is
+extended with a semidefinite-programming (SDP) stage, exact rounding, symmetry
+reduction and several solution-display options.
+
+> If you find this project useful, please consider giving the repository a ⭐ —
+> it helps others discover it.
+
+---
+
+## Example
+
+```
+$ python sui-sos.py --vars "a,b" --expr "(1-a*b)^2*(a^2+b^2-2)+(2-a-b)^2" --quiet
+
+Kết quả: PROVED   (34.19s)
+F = [ 1/13*(12*a^3*b + a^2*b - 13*a^2 + 9*a*b^3 + ... - 1)^2
+    + ...
+    + 545/132*(a)^2*(b)^2*(a + b - 2)^2 ]
+    / (13*a^2 + 13*b^2 + 1)
+```
+
+(Output abridged; the program prints the full identity. Its console messages
+are in Vietnamese.)
+
+Every run also writes:
+
+- **Maple code** that rebuilds the identity, ending in `simplify(F - G);`,
+  which must print `0`. The expression is always written out in full, and each
+  square is already factored.
+- **A LaTeX block** (`$$\begin{aligned} … \end{aligned}$$`) ready to paste
+  into a forum post, with Σ_cyc notation when the certificate is cyclic.
+- A full, untruncated report in `ket-qua/` (`.txt`, `.mpl`, `.tex`).
+
+---
+
+## Features
+
+- **Exact certificates.** All arithmetic is rational (`fractions.Fraction`,
+  SymPy). Each certificate is independently verified by exact expansion.
+- **Conditions of any kind.**
+  - Inequalities `g ≥ 0` / `g > 0` become weights `W · q²`.
+  - Equalities get polynomial multipliers.
+  - A linear constraint such as `a + b + c = k` makes the problem homogeneous.
+  - `≠` conditions are supported.
+- **Rational functions.** F = N / D is reduced to a polynomial problem when the
+  sign of the denominator is known on the domain.
+- **Disproofs.** An exact rational counterexample is reported when F < 0
+  somewhere.
+- **Equality cases.**
+  - Rational equality points are found exactly.
+  - Irrational equality points are found numerically. They are used only to
+    prune the search, never to prove anything.
+  - Full sets of algebraic conjugates are turned into rational linear
+    conditions.
+- **Radical constants.** A constant such as `sqrt(21)` or `2^(1/3)` is turned
+  into a new variable s with s > 0 and s^k = n. The certificate found is then
+  mapped back.
+- **Multipliers and case splits.**
+  - Multipliers: the program looks for M · F = SOS with M > 0, and the LP
+    chooses M.
+  - Case splits: the domain is split by variable order, one branch per
+    symmetry orbit.
+- **SDP stage (optional, needs `cvxpy`).** When no finite list of candidate
+  squares works, the program searches over all Gram matrices:
+  1. A strictly feasible (interior) solution is computed with SCS.
+  2. It is rounded to rationals with a shared denominator.
+  3. It is projected exactly onto the linear constraints.
+  4. Positive semidefiniteness is proved by an exact LDLᵀ decomposition.
+- **Gram basis reduction.** Necessary conditions shrink the basis so that an
+  interior point exists:
+  - vanishing at the equality points;
+  - the Newton polytope;
+  - higher-order vanishing at "flat" equality points.
+- **Symmetry.**
+  - The program detects permutation symmetries and reduces the search with
+    them.
+  - Optionally, it looks for symmetric or cyclic certificates and prints them
+    with `Σ_cyc`.
+- **Nice mode.** Only small, readable coefficients are accepted.
+- **Short certificates.** In every mode, squares that share the same weight
+  are merged, so the certificate has fewer terms.
+- **Lemma library.** Optionally, Schur's inequality
+  `a^t(a−b)(a−c) + b^t(b−c)(b−a) + c^t(c−a)(c−b) ≥ 0` may be used as a
+  hypothesis. It is displayed in this original form.
+- **Time budget.** The search stops cleanly with `UNKNOWN` instead of running
+  without bound.
+
+---
+
+## Installation
+
+Tested with Python 3.13.
+
+```bash
+python -m venv sos-env
+# Windows: sos-env\Scripts\activate      Linux/macOS: source sos-env/bin/activate
+pip install -r requirements.txt
+pip install cvxpy        # optional: enables the SDP stage (SCS solver)
+```
+
+Dependencies are `sympy`, `numpy` and `scipy`, plus `cvxpy` for the optional
+SDP stage. Without `cvxpy` the prover still works, using only its exact LP
+tiers.
+
+---
+
+## Usage
+
+### Interactive (Windows)
+
+Double-click **`run-sos-interactive.bat`**. It asks for:
+
+- the variables;
+- the conditions;
+- the expression;
+- nice mode;
+- a time limit (Enter = default);
+- whether to use Schur (Enter = no);
+- whether to look for a Σ_cyc form (Enter = no).
+
+The batch file expects the virtual environment in `sos-env/`.
+
+### Command line
+
+```bash
+python sui-sos.py --vars "a,b,c" \
+                  --cond "a>=0, b>=0, c>=0, a+b+c=3" \
+                  --expr "a^3+b^3+c^3-a^2*b-b^2*c-c^2*a"
+```
+
+| Option | Meaning |
+|---|---|
+| `--vars` | variable names, e.g. `"a, b, c"` |
+| `--cond` | conditions, comma-separated: `>=`, `>`, `<=`, `<`, `=`, `!=` |
+| `--expr` | F (prove F ≥ 0) or an inequality `"L >= R"`; `^` or `**`; fractions allowed |
+| `--nice` | nice mode: only small, readable coefficients (may return `UNKNOWN` more often) |
+| `--time-limit S` | time limit in seconds (`0` = none; nice mode defaults to 600) |
+| `--schur` | allow Schur's inequality as a lemma (variables ≥ 0) |
+| `--cyc` | look for a symmetric/cyclic certificate, displayed with Σ_cyc |
+| `--tier N` | maximum LP tier (1–4) |
+| `--quiet` | do not print the search log |
+
+Results are `PROVED`, `DISPROVED` (with a counterexample) or `UNKNOWN`.
+`UNKNOWN` does **not** mean the inequality is false. It means no certificate
+was found within the budget.
+
+On Windows consoles, set `PYTHONIOENCODING=utf-8`, because the program's
+messages are in Vietnamese.
+
+---
+
+## How it works
+
+```
+parse → preprocess (positive denominator, homogenise, scale)
+      → counterexample search (exact rational sampling)
+      → equality points (exact + numeric) → kernel bases (LLL-reduced)
+      → tier 0: factorisation
+      → tiers 1–4: column generation  {W·q²}  +  exact LP  A·λ = b, λ ≥ 0
+      → SDP: Gram matrices → interior point → exact rounding → exact LDLᵀ
+      → strategies: multipliers M·F, lemmas, case split, radical variables
+      → merge squares → independent exact verification → text / Maple / LaTeX
+```
+
+The **SUI method** follows five steps:
+
+1. Guess the shape of the certificate.
+2. Choose the building blocks.
+3. Generate candidate factors (they vanish at the equality points).
+4. Combine them into columns W·q².
+5. Solve the linear system A·λ = b, λ ≥ 0.
+
+Exactness is kept everywhere. Floating-point solvers (HiGHS, SCS) only
+*propose* supports or Gram matrices. Every proposal is re-solved or corrected
+in rational arithmetic and then verified against the original problem, so a
+numerical failure can only cost time, never soundness.
+
+Code layout:
+
+| Path | Contents |
+|---|---|
+| `sui-sos.py` | Command-line entry point. |
+| `szl/` | The prover; one module per concern, each documented at the top. |
+| `tests/` | `unittest` suite: unit tests and end-to-end problems. |
+
+---
+
+## Tests
+
+```bash
+python -m unittest discover -s tests
+```
+
+---
+
+## Acknowledgements
+
+This project would not exist without the following work.
+
+- **SUI Zhen-lin**, author of `lpsos`, the Maple program behind the SUI
+  sum-of-squares method that this project re-implements and extends.
+- **Nguyễn Quốc Anh**, *Chứng minh bất đẳng thức bằng phương pháp phân tích
+  bình phương với sự trợ giúp của máy vi tính* (Proving inequalities by
+  sum-of-squares decomposition with the help of a computer), Tạp chí
+  **Epsilon**, No. 10, August 2016, pp. 174–192. This article presents the SUI
+  method, its five steps and `sosany`, and is the primary source for this
+  implementation.
+- **H. Peyrl and P. A. Parrilo**, *Computing sum of squares decompositions with
+  rational coefficients*, Theoretical Computer Science 409 (2008).
+  doi:10.1016/j.tcs.2008.09.025. This is the basis of the exact
+  rounding-and-projection step after the SDP.
+- **P. A. Parrilo**, *Semidefinite programming relaxations for semialgebraic
+  problems*, Mathematical Programming 96 (2003), 293–320. Gram-matrix / SDP
+  formulation of SOS.
+- **B. Reznick**, *Extremal PSD forms with few terms*, Duke Mathematical
+  Journal 45 (1978), 363–374. Newton polytope restriction of SOS supports.
+- **K. Gatermann and P. A. Parrilo**, *Symmetry groups, semidefinite programs,
+  and sums of squares*, Journal of Pure and Applied Algebra 192 (2004),
+  95–128. Symmetry reduction of SOS programs.
+- **A. K. Lenstra, H. W. Lenstra Jr. and L. Lovász**, *Factoring polynomials
+  with rational coefficients*, Mathematische Annalen 261 (1982), 515–534. LLL
+  reduction, used for short integer kernel bases.
+- **R. G. Bland**, *New finite pivoting rules for the simplex method*,
+  Mathematics of Operations Research 2 (1977). doi:10.1287/moor.2.2.103. Exact
+  phase-I simplex.
+- **S. Diamond and S. Boyd**, *CVXPY: A Python-embedded modeling language for
+  convex optimization*, JMLR 17 (2016). **B. O'Donoghue, E. Chu, N. Parikh and
+  S. Boyd**, *Conic optimization via operator splitting and homogeneous
+  self-dual embedding*, JOTA 169 (2016) (SCS).
+- The **SymPy**, **NumPy** and **SciPy** (HiGHS) projects.
+
+---
+
+## Disclaimer
+
+Deciding polynomial non-negativity is hard in general. Not every non-negative
+polynomial is a sum of squares, although Artin's theorem guarantees sums of
+squares of *rational functions*. IneqSOS is therefore a **sound but
+incomplete** prover:
+
+- `PROVED` comes with a certificate you can check yourself, in Maple or with
+  any CAS.
+- `UNKNOWN` only means no certificate was found.
+
+If IneqSOS helped you, a ⭐ on the repository is greatly appreciated!

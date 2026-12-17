@@ -1,0 +1,15 @@
+# local environment and caches
+sos-env/
+__pycache__/
+*.pyc
+.env
+.env.*
+
+# run outputs and local working notes
+ket-qua/
+plans/
+.claude/
+
+# reference documents (not redistributed)
+*.pdf
+lpsolve.txt
