@@ -7,7 +7,8 @@ import sympy as sp
 
 from . import sparse_poly as sp_
 from . import time_budget
-from .certificate import Certificate, Term, attach_slice_multiplier, verify
+from .certificate import (Certificate, Term, attach_slice_multiplier,
+                          fold_paired_weights, verify)
 from .column_generator import (Column, ColumnGenerator, column_cost,
                                column_squares)
 from .factor_candidates import structure_atoms
@@ -15,6 +16,7 @@ from .factor_stage import factor_terms
 from .lp_feasibility import build_system, solve_feasibility
 from .merge_same_weight_squares import merge_same_weight
 from .nice_solution import is_nice
+from .presentation_polish import polish_certificate
 from .numeric_equality_points import close_under, numeric_zeros
 from .preprocess import prepare
 from .sdp_gram import sdp_columns
@@ -183,12 +185,14 @@ def solve_core(problem, max_tier=len(TIERS), log=print, multiplier=None,
         merged = merge_same_weight(terms, problem.gens)
         if not nice or is_nice(Certificate(merged), problem.gens):
             terms = merged            # merging may turn 1/2 into 27/24353
-        cert = Certificate(terms, eq_parts, sp.factor(prep.den * M), form.name)
+        cert = fold_paired_weights(Certificate(
+            terms, eq_parts, sp.factor(prep.den * M), form.name))
         if form.slice_eq is not None and not attach_slice_multiplier(
                 cert, P_total, form.slice_eq, problem.gens):
             log("  phần dư không chia hết cho ràng buộc đồng bậc hóa")
             continue
         ok, msg = verify(cert, problem)
+        cert = polish_certificate(cert, problem, nice) if ok else cert
         if ok and nice and not is_nice(cert, problem.gens):
             log("  chứng chỉ đúng nhưng hệ số không đẹp: bỏ qua (chế độ đẹp)")
             continue

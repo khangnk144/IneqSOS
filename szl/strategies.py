@@ -16,6 +16,9 @@ from .preprocess import prepare
 from .problem_parser import Inequality
 from . import search_options, time_budget
 from .certificate import verify
+from .bernstein_interval import try_bernstein
+from .degree_ladder import try_degree_ladder
+from .equality_elimination import try_eliminations_and_multipliers
 from .lemma_route import try_lemmas
 from .radical_variables import as_variables, has_radicals, map_back
 from .sos_solver import Result, TIERS, check_counterexample, solve_core
@@ -183,7 +186,10 @@ def solve(problem, max_tier=len(TIERS), log=print, nice=False,
     if has_radicals(problem):     # the rational LP cannot run on this form
         found = _via_radical_variables(problem, max_tier, log, nice)
     else:
-        found = try_multipliers(problem, max_tier, log, nice) \
+        found = try_eliminations_and_multipliers(
+            problem, max_tier, log, nice, try_multipliers) \
+            or try_degree_ladder(problem, max_tier, log, nice) \
+            or try_bernstein(problem, max_tier, log, nice) \
             or try_lemmas(problem, max_tier, log, nice, try_multipliers) \
             or try_case_split(problem, max_tier, log, nice)
     if found:

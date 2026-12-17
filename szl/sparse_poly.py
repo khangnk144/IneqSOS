@@ -11,6 +11,11 @@ import sympy as sp
 
 
 def from_sympy(expr, gens):
+    if not gens:                 # zero variables: a constant, {(): c} or {}
+        c = sp.expand(expr)
+        if not c.is_Rational:
+            raise ValueError(f"Hệ số không hữu tỉ: {c}")
+        return {(): Fraction(int(c.p), int(c.q))} if c != 0 else {}
     poly = sp.Poly(sp.expand(expr), *gens)
     out = {}
     for mon, coef in poly.terms():

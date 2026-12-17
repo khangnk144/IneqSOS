@@ -97,6 +97,10 @@ def main():
     except ValueError as exc:
         print(f"Không hỗ trợ: {exc}")
         return 2
+    except OverflowError:       # a float step met coefficients beyond 1e308
+        print(f"Kết quả: UNKNOWN   ({time.time() - t0:.2f}s)\nHệ số quá lớn/quá "
+              "nhỏ cho bước tính số thực; thử chia F cho một hằng số dương.")
+        return 1
     lines = [f"Biến: {vars_text}", f"Điều kiện: {cond_text}",
              f"Biểu thức: {expr_text}",
              f"Chế độ: {'đẹp' if args.nice else 'thường'}; Schur: "

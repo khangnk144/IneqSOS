@@ -96,12 +96,50 @@ def _origin_value(problem, den0):
         v = i.poly.subs(zero)
         if v < 0 or (i.strict and v == 0):
             return None
-    return sp.nsimplify(problem.target.subs(zero))
+    return problem.target.subs(zero)
+
+
+def _has_float(cert):
+    """Any binary floating-point number in the certificate: it could make an
+    expansion vanish by rounding, so nothing inexact is ever accepted."""
+    parts = [cert.den]
+    for t in cert.terms:
+        parts += [t.coef, t.q] + [x for u, o, _ in t.weights for x in (u, o)]
+    parts += [x for h, R in cert.eq_parts for x in (h, R)]
+    return any(sp.sympify(x).has(sp.Float) for x in parts)
+
+
+def fold_paired_weights(cert):
+    """g*g in a weight is moved into the square: coef*g*g*q^2 = coef*(g*q)^2,
+    so the printer pulls the content of g out (x - 1/3 becomes (3x - 1)/3)
+    instead of showing (x - 1/3)^2, a fraction inside a square."""
+    terms = []
+    for t in cert.terms:
+        ws, q, i = list(t.weights), t.q, 0
+        while i < len(ws):
+            u, o, _ = ws[i]
+            j = next((k for k in range(i + 1, len(ws)) if sp.expand(u - o) == 0
+                      and sp.expand(ws[k][0] - u) == 0
+                      and sp.expand(ws[k][1] - o) == 0), None)
+            if j is None:
+                i += 1
+                continue
+            q = sp.expand(q * o)
+            del ws[j], ws[i]
+        terms.append(Term(t.coef, ws, q))
+    return Certificate(terms, cert.eq_parts, cert.den, cert.formulation,
+                       cert.lemmas)
 
 
 def verify(cert, problem):
     """Return (ok, message).  Checks every claim against the problem alone."""
     gens = problem.gens
+    if _has_float(cert):
+        return False, "Chứng chỉ chứa số thực dấu phẩy động (Float)."
+    # sympy cancels h/h, so a rational R = F/h would fake any identity
+    parts = [cert.den] + [t.q for t in cert.terms] + [R for _, R in cert.eq_parts]
+    if not all(sp.sympify(e).is_polynomial(*gens) for e in parts):
+        return False, "Chứng chỉ có q, R hoặc mẫu không phải đa thức."
     from .lemma_library import verified_lemmas   # (it imports this module)
     hyps = {sp.expand(i.poly) for i in problem.ineqs} | \
         verified_lemmas(cert, problem, verify)
@@ -126,6 +164,8 @@ def verify(cert, problem):
     msg = "Đã kiểm chứng: khai triển hai vế bằng nhau bằng số học chính xác."
     if origin:
         val = _origin_value(problem, den0)
+        if val is not None and val.has(sp.Float):
+            return False, "F(gốc) không chính xác (Float)."
         if val is not None and not val >= 0:
             return False, "Mẫu bằng 0 tại gốc và F(gốc) < 0."
         msg += (" Mẫu > 0 trừ tại gốc tọa độ; " +

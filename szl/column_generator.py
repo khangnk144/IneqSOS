@@ -9,6 +9,7 @@ from itertools import combinations_with_replacement, islice
 
 from . import factor_candidates as fc
 from . import numeric_equality_points as nz
+from . import search_options
 from . import sparse_poly as sp_
 from .conjugate_point_kernel import invariant_kernel
 from .symmetry import act
@@ -42,6 +43,11 @@ class ColumnGenerator:
         # squares (3-a-b-c = sum (a-1)^2/2 - h/2 with h = a^2+b^2+c^2-3)
         self.P = P
         self.D = max([sp_.degree(P)] + [sp_.degree(h) for h in eqs])
+        # y = x^3 => xy >= 0 needs cap 4: xy = (x^2)^2 + x*(y - x^3).  Only
+        # equality searches are raised (they are never homogeneous); every
+        # cap below (weights, q degrees, h-multiples, SDP blocks) reads self.D
+        if eqs:
+            self.D += search_options.extra_degree
         self.weights, self.eqs = weights, eqs
         self.homog, self.zeros = homogeneous, zeros
         self.seen, self.columns = set(), []

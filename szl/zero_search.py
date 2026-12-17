@@ -88,8 +88,25 @@ def _point_maker(gens, eqs):
     return len(free), make
 
 
+def _univariate_roots(g, eqs):
+    """All rational roots of the common zeros of univariate equalities."""
+    common = sp.Poly(0, g)
+    for e in eqs:
+        common = sp.gcd(common, sp.Poly(e, g))
+    if common.is_zero or common.degree() < 1:
+        return []                # no equality, or inconsistent: no point
+    roots = sp.roots(common, filter='Q')
+    return [(Fraction(int(r.p), int(r.q)),) for r in sorted(roots)]
+
+
 def sample_points(gens, eqs, seed=0):
     """Grid + random rational points lying on all linear equalities."""
+    eqs = [e for e in eqs if sp.expand(e) != 0]     # 0 = 0 restricts nothing
+    if len(gens) == 1 and eqs:
+        try:
+            return _univariate_roots(gens[0], eqs)
+        except sp.PolynomialError:
+            return []
     maker = _point_maker(gens, eqs)
     if maker is None or maker[1] is None:
         return []
@@ -111,12 +128,19 @@ def _maybe_nonpositive(poly, pts):
     dropped; every kept point is re-evaluated exactly by the caller."""
     if not pts or not poly:
         return [True] * len(pts)
-    X = np.array([[float(x) for x in p] for p in pts])
-    E = np.array(list(poly.keys()), dtype=float)
-    C = np.array([float(c) for c in poly.values()])
-    mon = np.prod(X[:, None, :] ** E[None, :, :], axis=2)
-    val, scale = mon @ C, np.abs(mon) @ np.abs(C)
-    return list(val <= 1e-9 * (scale + 1))
+    # Scale exactly first: only signs matter, and float(c) overflows for huge c.
+    big = max(abs(c) for c in poly.values())
+    try:
+        X = np.array([[float(x) for x in p] for p in pts])
+        E = np.array(list(poly.keys()), dtype=float)
+        C = np.array([float(c / big) for c in poly.values()])
+        with np.errstate(all="ignore"):
+            mon = np.prod(X[:, None, :] ** E[None, :, :], axis=2)
+            val, scale = mon @ C, np.abs(mon) @ np.abs(C)
+            keep = (val <= 1e-9 * (scale + 1)) | ~np.isfinite(val + scale)
+    except OverflowError:        # unrepresentable point: keep all, check exactly
+        return [True] * len(pts)
+    return list(keep)
 
 
 def find_counterexample(problem, prep):
