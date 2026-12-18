@@ -11,6 +11,8 @@ from math import lcm
 
 import numpy as np
 
+from . import time_budget
+
 try:
     from scipy.optimize import Bounds, LinearConstraint, linprog, milp
     from scipy import sparse
@@ -21,6 +23,7 @@ NICE_DENOMS = (1, 2, 3, 4, 6, 8, 12, 24, 36, 48, 60, 120)
 LCM_D = 720                   # every D above divides it
 MAX_NUMERATOR = 10_000        # bound on each lambda = k_j / D
 NICE_DEN, NICE_NUM = 1000, 100_000
+NICE_SECONDS = 4.0            # nice_solution's own HiGHS time limit
 
 
 def _integer_rows(A, b, nrows, D):
@@ -53,25 +56,31 @@ def _milp(A, b, nrows, D, time_limit):
             if round(x) > 0}
 
 
-def nice_solution(A, b, nrows, check, time_limit=4.0):
+def nice_solution(A, b, nrows, check, time_limit=NICE_SECONDS):
     """Exact {j: k_j/D} with the smallest D in NICE_DENOMS found, or None.
     Every D divides LCM_D, so no solution over 1/LCM_D means none at all:
     one LP and one MILP settle the common 'no' case; smaller D are tried
     only to polish an existing solution.  `check(lam)` is the exact test."""
-    if milp is None or not A:
+    # HiGHS may only use a share of what is left of the solve's own budget
+    limit = time_budget.clip_highs(time_limit)
+    if milp is None or not A or not limit:
         return None
     M, rhs = _integer_rows(A, b, nrows, 1)
+    bounded = {} if time_budget.remaining() is None else \
+        {"options": {"time_limit": limit}}
     lp = linprog(np.zeros(len(A)), A_eq=M, b_eq=rhs, bounds=(0, None),
-                 method="highs")
+                 method="highs", **bounded)
     if lp.status == 2:                        # not even a real solution
         return None
-    best = _milp(A, b, nrows, LCM_D, time_limit)
+    limit = time_budget.clip_highs(limit)      # the clock ran during the LP
+    best = _milp(A, b, nrows, LCM_D, limit) if limit else None
     if best is None or not check(best):
         return None
     for D in NICE_DENOMS:
-        if D >= LCM_D:
+        limit = time_budget.clip_highs(time_limit / 4)
+        if D >= LCM_D or not limit:
             break
-        lam = _milp(A, b, nrows, D, time_limit / 4)
+        lam = _milp(A, b, nrows, D, limit)
         if lam is not None and check(lam):
             return lam
     return best

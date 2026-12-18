@@ -9,9 +9,10 @@ from itertools import combinations_with_replacement, islice
 
 from . import factor_candidates as fc
 from . import numeric_equality_points as nz
-from . import search_options
+from . import search_options, time_budget
 from . import sparse_poly as sp_
 from .conjugate_point_kernel import invariant_kernel
+from .lazy_shared_stream import SharedStream
 from .symmetry import act
 
 INV_H = 6        # invariant kernels are tiny: wider coefficients are cheap
@@ -37,20 +38,39 @@ class ColumnGenerator:
         self.group = group                 # symmetry of the problem
         self.lemma_count = lemma_count     # the last weights are lemmas
         self.approx = list(approx_zeros)   # irrational equality points
+        self.all_structure = list(structure)
         self.structure = [a for a in structure
                           if not homogeneous or sp_.is_homogeneous(a)]
         # an equality of higher degree than P can cancel higher-degree
         # squares (3-a-b-c = sum (a-1)^2/2 - h/2 with h = a^2+b^2+c^2-3)
         self.P = P
-        self.D = max([sp_.degree(P)] + [sp_.degree(h) for h in eqs])
+        self.base_D = max([sp_.degree(P)] + [sp_.degree(h) for h in eqs])
         # y = x^3 => xy >= 0 needs cap 4: xy = (x^2)^2 + x*(y - x^3).  Only
         # equality searches are raised (they are never homogeneous); every
         # cap below (weights, q degrees, h-multiples, SDP blocks) reads self.D
-        if eqs:
-            self.D += search_options.extra_degree
+        self.raise_by = search_options.extra_degree if eqs else 0
+        self.D = self.base_D + self.raise_by
         self.weights, self.eqs = weights, eqs
         self.homog, self.zeros = homogeneous, zeros
         self.seen, self.columns = set(), []
+
+    def cover_multiplier(self, poly):
+        """Effective root degree for a multiplier column -m*P of
+        (B + sum mu m) P = SOS: with B = 1 it has degree deg(m*P) > deg(B*P),
+        which squares capped at deg(B*P) could never balance.  A column of
+        another degree also mixes degrees, which roots of one fixed degree
+        (homogeneous generation) cannot match.  A column of the current
+        degree, as every degree-matched B gives, changes nothing."""
+        deg = sp_.degree(poly)
+        if not poly or deg == self.D:
+            return
+        if self.homog:
+            self.homog = False
+            self.structure = list(self.all_structure)
+        if deg > self.base_D:
+            self.base_D = deg
+            self.D = deg + self.raise_by
+            self.add_equality_columns()          # h-multiples up to the new D
 
     def _weights(self, max_factors):
         """Products of <= max_factors hypotheses; a lemma (e.g. Schur) times
@@ -89,6 +109,8 @@ class ColumnGenerator:
         return False
 
     def add_column(self, col):
+        if col.kind == 'mult':
+            self.cover_multiplier(col.poly)
         return self._add(col)
 
     def add_equality_columns(self):
@@ -107,7 +129,9 @@ class ColumnGenerator:
         weights = self._weights(wf)
         per_weight = max(cap // max(len(weights), 1), 50)
         for ids, W in weights:
-            if added >= cap:
+            # a deadline stops the tier between whole columns; the caller
+            # checks it again and does not solve the partial tier
+            if added >= cap or time_budget.expired():
                 break
             needed_pts = [p for p in self.zeros if sp_.evaluate(W, p) > 0]
             needed = 0
@@ -115,16 +139,17 @@ class ColumnGenerator:
                 if sp_.evaluate(W, p) > 0:
                     needed |= 1 << i
             degs = self._q_degrees(sp_.degree(W))
-            approx = [p for p in self.approx if nz.positive(W, p)]
+            approx = nz.positive_points(W, self.approx, self.zeros, self.homog)
             inv = bool(self.group) and all(act(W, g) == W for g in self.group)
             key = (tuple(degs), needed, tuple(approx), inv)   # q's depend
             if key not in streams:                    # only on these: share
-                streams[key] = _Shared(self._candidates(
+                streams[key] = SharedStream(self._candidates(
                     degs, needed_pts, needed, atoms, H, s, pf, gen_budget,
                     per_weight // 4, approx, inv))
             count = 0
             for q in streams[key]:
-                if count >= per_weight or added >= cap:
+                if count >= per_weight or added >= cap or \
+                        time_budget.expired():
                     break
                 if any(not nz.vanishes(q, p) for p in approx):
                     continue          # q must vanish where W > 0 and P = 0
@@ -160,28 +185,6 @@ class ColumnGenerator:
 
     def ordered(self):
         return sorted(self.columns, key=lambda c: c.rank)
-
-
-class _Shared:
-    """A lazy stream several weights read from: items already produced are
-    replayed, new ones are pulled from the underlying generator on demand."""
-
-    def __init__(self, it):
-        self.it, self.items, self.done = it, [], False
-
-    def __iter__(self):
-        i = 0
-        while True:
-            if i == len(self.items):
-                if self.done:
-                    return
-                try:
-                    self.items.append(next(self.it))
-                except StopIteration:
-                    self.done = True
-                    return
-            yield self.items[i]
-            i += 1
 
 
 def _rank(q, ids):

@@ -38,6 +38,9 @@ def parse_vars(text):
     for n in names:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", n):
             raise ValueError(f"Tên biến không hợp lệ: {n}")
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        raise ValueError(f"Biến bị lặp: {', '.join(dup)}")
     return [sp.Symbol(n, real=True) for n in names]
 
 

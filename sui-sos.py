@@ -5,6 +5,7 @@ One-shot:     python sui-sos.py --vars "a,b,c" --cond "a>=0, b>=0, c>=0"
                                 --expr "(a^2+b^2+c^2)^2 - 3*(a^3*b+b^3*c+c^3*a)"
 """
 import argparse
+import math
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,8 @@ from szl.strategies import solve
 
 
 NICE_DEFAULT_LIMIT = 600         # seconds; the nice mode may search long
+ORDINARY_TITLE = ("Không tìm được lời giải đẹp. Lời giải thường (hệ số lớn, "
+                  "không đẹp, đã kiểm chứng chính xác):")
 
 
 def _ask(prompt):
@@ -76,6 +79,11 @@ def main():
     if args.ask_mode and not args.cyc:
         args.cyc = _ask("Tìm dạng đối xứng, viết gọn bằng Σ_cyc? "
                         "(y/n, Enter = không): ").strip().lower().startswith("y")
+    if args.time_limit is not None and not (
+            math.isfinite(args.time_limit) and args.time_limit >= 0):
+        print(f"Lỗi đầu vào: thời gian giới hạn phải là số giây hữu hạn >= 0 "
+              f"(0 = không giới hạn), nhận được {args.time_limit:g}")
+        return 2
     try:
         problem = build_problem(vars_text, cond_text, expr_text)
     except ValueError as exc:
@@ -90,8 +98,6 @@ def main():
         limit = args.time_limit if args.time_limit is not None else \
             (NICE_DEFAULT_LIMIT if args.nice else None)
         limit = limit or None             # 0 means no limit
-        if limit is not None and limit < 0:
-            raise ValueError("thời gian giới hạn phải >= 0")
         result = solve(problem, max_tier=args.tier, log=log, nice=args.nice,
                        time_limit=limit, lemmas=args.schur, symmetric=args.cyc)
     except ValueError as exc:
@@ -107,9 +113,30 @@ def main():
              f"{'có' if args.schur else 'không'}; Σ_cyc: "
              f"{'có' if args.cyc else 'không'}", "",
              f"Kết quả: {result.status}   ({time.time() - t0:.2f}s)"]
+    body, maple, texs = _render(result, problem, args)
+    lines += body
+    lines.append(result.message)
+    ordinary = result.ordinary if result.status == "UNKNOWN" else None
+    if ordinary is not None:      # nice found nothing; never passed off as nice
+        lines += ["", ORDINARY_TITLE]
+        obody, omaple, otexs = _render(ordinary, problem, args)
+        lines += obody
+        maple += ["# " + ORDINARY_TITLE] + omaple
+        texs += ["% " + ORDINARY_TITLE] + otexs
+    report = "\n".join(lines)
+    print()
+    print(report)
+    if maple:
+        _save(report, maple, texs, "-thuong" if ordinary is not None else "")
+    return 0 if result.status == "PROVED" else 1
+
+
+def _render(result, problem, args):
+    """(report lines, Maple blocks, LaTeX blocks) for the certificates of one
+    Result (a single certificate or the case-split branches)."""
+    lines, maple, texs = [], [], []
     certs = ([("", result.certificate)] if result.certificate is not None
              else []) + [(f"[Trường hợp {lb}]", c) for lb, c in result.branches]
-    maple, texs = [], []
     for label, cert in certs:
         if label:
             lines += ["", label]
@@ -131,22 +158,16 @@ def main():
                   *tex]
         maple.append(maple_text(cert, problem))
         texs += tex
-    lines.append(result.message)
-    report = "\n".join(lines)
-    print()
-    print(report)
-    if certs:
-        _save(report, maple, texs)
-    return 0 if result.status == "PROVED" else 1
+    return lines, maple, texs
 
 
-def _save(report, maple, latex):
+def _save(report, maple, latex, tag=""):
     """Full result to ket-qua/: long certificates are awkward to copy from a
     console.  The .mpl file can be run in Maple with  read "path";  the .tex
     file holds the LaTeX (aligned environments) for writing it up."""
     folder = Path(__file__).resolve().parent / "ket-qua"
     folder.mkdir(exist_ok=True)
-    stem = folder / time.strftime("%Y%m%d-%H%M%S")
+    stem = folder / (time.strftime("%Y%m%d-%H%M%S") + tag)
     stem.with_suffix(".txt").write_text(report + "\n", encoding="utf-8")
     stem.with_suffix(".mpl").write_text("\n".join(maple) + "\n",
                                          encoding="utf-8")

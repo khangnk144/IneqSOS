@@ -6,7 +6,7 @@ positivstellensatz certificate whose terms are products of the two
 hypotheses (odd powers become weights, even powers go into the square)."""
 import sympy as sp
 
-from . import time_budget
+from . import ordinary_incumbent, time_budget
 from .certificate import Certificate, Term, verify
 from .nice_solution import is_nice
 from .sos_solver import Result
@@ -94,6 +94,7 @@ def try_bernstein(problem, max_tier, log, nice=False):
         ok, msg = verify(cert, problem)
         if ok and nice and not is_nice(cert, problem.gens):
             log(f"  Bernstein bậc {n}: đúng nhưng hệ số không đẹp (chế độ đẹp)")
+            ordinary_incumbent.offer(cert, problem)
             return None
         if ok:
             log(f"  Bernstein bậc {n} trên [{l}, {u}]: thành công")

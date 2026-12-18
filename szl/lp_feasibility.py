@@ -12,17 +12,21 @@ from fractions import Fraction
 
 from .exact_phase_one import phase_one
 from .float_support import min_support, propose_support
-from .nice_solution import nice_solution
+from .nice_solution import NICE_SECONDS, nice_solution
 from .lpsolve_heuristic import FEASIBLE, lpsolve
 
 LPSOLVE_MAX_COLS = 300
 EXACT_MAX_COLS = 600
 
 
-def build_system(target, columns, keep_row=None):
+def system_rows(target, columns, keep_row=None):
+    """Monomial of each row of build_system's system, in row order."""
     rows = sorted(set(target).union(*[c.poly for c in columns]), reverse=True)
-    if keep_row is not None:
-        rows = [m for m in rows if keep_row(m)]
+    return rows if keep_row is None else [m for m in rows if keep_row(m)]
+
+
+def build_system(target, columns, keep_row=None):
+    rows = system_rows(target, columns, keep_row)
     index = {m: i for i, m in enumerate(rows)}
     A = [{index[m]: v for m, v in c.poly.items() if m in index}
          for c in columns]
@@ -64,6 +68,25 @@ def _try_exact(A, b, nrows, cols):
     return lam if _check(A, b, nrows, lam) else None
 
 
+def exact_status(A, b, nrows, max_pivots=20000, stop=None):
+    """Exact phase I on every column: ('FEASIBLE', lam) with lam checked
+    against A, b; ('INFEASIBLE', y) with y = {row: value} a checked Farkas
+    separator (A^T y >= 0, b.y < 0); else ('BUDGET', None) -- out of pivots
+    or time, or an internal check failed, which proves nothing either way."""
+    try:
+        status, x = phase_one(A, b, nrows, max_pivots, stop)
+    except ArithmeticError:
+        return "BUDGET", None
+    if status == "FEASIBLE":
+        lam = {j: v for j, v in enumerate(x) if v}
+        if _check(A, b, nrows, lam):
+            return "FEASIBLE", lam
+        return "BUDGET", None
+    if status == "INFEASIBLE":
+        return "INFEASIBLE", {i: v for i, v in enumerate(x) if v}
+    return "BUDGET", None
+
+
 def _find(A, b, nrows, costs):
     every = list(range(len(A)))
     if len(A) <= LPSOLVE_MAX_COLS:
@@ -86,7 +109,8 @@ def _bits(lam):
                for v in lam.values())
 
 
-def solve_feasibility(A, b, nrows, costs=None, sizes=None, nice=False):
+def solve_feasibility(A, b, nrows, costs=None, sizes=None, nice=False,
+                      nice_limit=NICE_SECONDS):
     """Return an exact solution {column index: lambda > 0} or None.
 
     Several LP objectives are tried, plus a MILP proposal of the fewest
@@ -97,7 +121,8 @@ def solve_feasibility(A, b, nrows, costs=None, sizes=None, nice=False):
     if not A:
         return None
     if nice:
-        return nice_solution(A, b, nrows, lambda lam: _check(A, b, nrows, lam))
+        return nice_solution(A, b, nrows, lambda lam: _check(A, b, nrows, lam),
+                             nice_limit)
     sizes = sizes or [1] * len(A)
     key = lambda lam: (sum(sizes[j] for j in lam), _bits(lam))
     variants = [costs, None] + ([[c * c for c in costs]] if costs else [])

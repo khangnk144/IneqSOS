@@ -71,6 +71,10 @@ def _check_den(cert, problem, den0):
     """Den >= 0 where F is defined, and Den = 0 there only at the origin.
     Returns (ok, origin_needs_check)."""
     gens = problem.gens
+    # the whole product can pass where one of its factors cannot:
+    # 1 + x^3 + y^3 + x*y^3 = (x + 1)(x^2 - x + y^3 + 1) with x, y >= 0
+    if known_positive(sp.expand(cert.den), problem):
+        return True, False
     const, factors = sp.factor_list(cert.den, *gens)
     if not const > 0:
         return False, False

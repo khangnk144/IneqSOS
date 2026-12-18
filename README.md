@@ -64,7 +64,8 @@ Every run also writes:
   - Irrational equality points are found numerically. They are used only to
     prune the search, never to prove anything.
   - Full sets of algebraic conjugates are turned into rational linear
-    conditions.
+    conditions. When the numeric search finds only part of such a set, the
+    coordinate permutations of the points that are zeros as well are added.
 - **Radical constants.** A constant such as `sqrt(21)` or `2^(1/3)` is turned
   into a new variable s with s > 0 and s^k = n. The certificate found is then
   mapped back.
@@ -73,12 +74,23 @@ Every run also writes:
     chooses M.
   - Case splits: the domain is split by variable order, one branch per
     symmetry orbit.
+  - Last resort: small multipliers M = 1 + Σ μᵢ mᵢ from a short pool of
+    low-degree terms, limited to shapes the verifier can check.
+- **New roots from the LP dual.** When the exact LP has no solution, its
+  checked Farkas separator shows which new squares could help. They are added
+  and the LP is solved again. The separator only proposes columns; it is never
+  taken as evidence that the inequality is false.
 - **SDP stage (optional, needs `cvxpy`).** When no finite list of candidate
   squares works, the program searches over all Gram matrices:
   1. A strictly feasible (interior) solution is computed with SCS.
   2. It is rounded to rationals with a shared denominator.
   3. It is projected exactly onto the linear constraints.
   4. Positive semidefiniteness is proved by an exact LDLᵀ decomposition.
+
+  When no interior point exists, facial reduction removes the directions
+  that every solution must leave unused. This is done exactly in rational
+  arithmetic, which also works without `cvxpy`, or from the numeric SDP
+  solution. The SDP is then solved again on the smaller blocks.
 - **Gram basis reduction.** Necessary conditions shrink the basis so that an
   interior point exists:
   - vanishing at the equality points;
@@ -91,7 +103,8 @@ Every run also writes:
     with `Σ_cyc`.
 - **Nice mode.** Only small, readable coefficients are accepted.
 - **Short certificates.** In every mode, squares that share the same weight
-  are merged, so the certificate has fewer terms.
+  are merged, and an exact Carathéodory step removes terms that depend
+  linearly on the others, so the certificate has fewer terms.
 - **Lemma library.** Optionally, Schur's inequality
   `a^t(a−b)(a−c) + b^t(b−c)(b−a) + c^t(c−a)(c−b) ≥ 0` may be used as a
   hypothesis. It is displayed in this original form.
@@ -157,6 +170,16 @@ Results are `PROVED`, `DISPROVED` (with a counterexample) or `UNKNOWN`.
 `UNKNOWN` does **not** mean the inequality is false. It means no certificate
 was found within the budget.
 
+When nice mode ends `UNKNOWN`, the program still looks for an ordinary
+(not nice) proof. If it finds one, it prints it after the line
+"Không tìm được lời giải đẹp. Lời giải thường …" and saves it as
+`ket-qua/<timestamp>-thuong.*`; the result stays `UNKNOWN`. A verified
+ordinary proof already seen during the nice search is always used first, at
+no extra cost. Only without one does a new ordinary search run, inside
+`--time-limit`: it needs at least 1 s left and uses at most what is left,
+capped at 60 s (60 s when there is no limit). If the ordinary proof happens
+to have nice coefficients, the result is `PROVED`.
+
 On Windows consoles, set `PYTHONIOENCODING=utf-8`, because the program's
 messages are in Vietnamese.
 
@@ -170,9 +193,12 @@ parse → preprocess (positive denominator, homogenise, scale)
       → equality points (exact + numeric) → kernel bases (LLL-reduced)
       → tier 0: factorisation
       → tiers 1–4: column generation  {W·q²}  +  exact LP  A·λ = b, λ ≥ 0
-      → SDP: Gram matrices → interior point → exact rounding → exact LDLᵀ
+      → new roots from the LP's Farkas separator, LP solved again
+      → SDP: Gram matrices → facial reduction → interior point
+             → exact rounding → exact LDLᵀ
       → strategies: multipliers M·F, lemmas, case split, radical variables
-      → merge squares → independent exact verification → text / Maple / LaTeX
+      → merge squares, drop dependent terms → independent exact verification
+      → text / Maple / LaTeX
 ```
 
 The **SUI method** follows five steps:
@@ -195,6 +221,7 @@ Code layout:
 | `sui-sos.py` | Command-line entry point. |
 | `szl/` | The prover; one module per concern, each documented at the top. |
 | `tests/` | `unittest` suite: unit tests and end-to-end problems. |
+| `benchmarks/` | Held-out problem families, a parallel runner and a result comparison. |
 
 ---
 
@@ -202,6 +229,13 @@ Code layout:
 
 ```bash
 python -m unittest discover -s tests
+```
+
+Benchmark (63 held-out problems, each in its own process):
+
+```bash
+python benchmarks/run_benchmark.py --label NAME --time-limit 60
+python benchmarks/run_benchmark.py --compare benchmarks/results/A.json benchmarks/results/B.json
 ```
 
 ---

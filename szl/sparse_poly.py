@@ -102,10 +102,14 @@ def monomials_up_to(n, k):
     return out
 
 
-def normal_key(p, allow_sign_flip):
-    """Canonical key of p up to a positive (or any nonzero) rational factor."""
+def normal_form(p, allow_sign_flip):
+    """(key, s) with p = s * (the polynomial that `key` encodes): `key` is the
+    primitive integer form of p up to a nonzero rational factor, and s is the
+    exact factor.  Two polynomials with the same key differ by a scalar only
+    in magnitude/sign, so anything quadratic in them (W*q^2) must be rescaled
+    by s^2 before it is added together."""
     if not p:
-        return frozenset()
+        return frozenset(), Fraction(1)
     den = 1
     for c in p.values():
         den = den * c.denominator // gcd(den, c.denominator)
@@ -115,4 +119,16 @@ def normal_key(p, allow_sign_flip):
         g = gcd(g, abs(v))
     if allow_sign_flip and ints[max(ints)] < 0:
         g = -g
-    return frozenset((m, v // g) for m, v in ints.items())
+    return frozenset((m, v // g) for m, v in ints.items()), Fraction(g, den)
+
+
+def normal_key(p, allow_sign_flip):
+    """Canonical key of p up to a positive (or any nonzero) rational factor."""
+    return normal_form(p, allow_sign_flip)[0]
+
+
+def square_ratio(q, rep):
+    """(q / rep)^2 as an exact sympy Rational, for q = s * rep with s any
+    nonzero rational (same normal_key): W*q^2 = ratio * W*rep^2."""
+    r = normal_form(q, True)[1] / normal_form(rep, True)[1]
+    return sp.Rational(r.numerator ** 2, r.denominator ** 2)

@@ -1,27 +1,32 @@
 """Orchestration of the SUI pipeline (spec section 03):
 counterexample search -> tier 0 (factor) -> tiers of column generation + LP
 -> independent verification."""
-from dataclasses import dataclass, field
 
 import sympy as sp
 
 from . import sparse_poly as sp_
-from . import time_budget
-from .certificate import (Certificate, Term, attach_slice_multiplier,
+from . import ordinary_incumbent, time_budget
+from .certificate import (Certificate, attach_slice_multiplier,
                           fold_paired_weights, verify)
 from .column_generator import (Column, ColumnGenerator, column_cost,
                                column_squares)
 from .factor_candidates import structure_atoms
 from .factor_stage import factor_terms
 from .lp_feasibility import build_system, solve_feasibility
+from .lp_solution_terms import solution_terms
 from .merge_same_weight_squares import merge_same_weight
 from .nice_solution import is_nice
 from .presentation_polish import polish_certificate
-from .numeric_equality_points import close_under, numeric_zeros
+from .term_count_reduction import reduce_term_count
+from .numeric_equality_points import (close_under, complete_permutations,
+                                      numeric_zeros)
 from .preprocess import prepare
+from . import sdp_gram
 from .sdp_gram import sdp_columns
+from .separator_pricing import price_and_resolve
 from .symmetry import find_group, orbit_columns, representative_rows
-from .zero_search import find_counterexample, find_zero_points
+from .solve_result import Result, check_counterexample  # noqa: F401
+from .zero_search import find_zero_points
 
 TIERS = [
     dict(H=1, s=3, wf=1, pf=2, cap=1500, gen_budget=4000),
@@ -29,16 +34,6 @@ TIERS = [
     dict(H=2, s=6, wf=3, pf=3, cap=6000, gen_budget=40000),
     dict(H=3, s=4, wf=4, pf=4, cap=9000, gen_budget=80000),
 ]
-
-
-@dataclass
-class Result:
-    status: str                       # PROVED / DISPROVED / UNKNOWN
-    certificate: Certificate = None
-    counterexample: tuple = None
-    branches: list = field(default_factory=list)   # [(order label, cert)]
-    message: str = ""
-    log: list = field(default_factory=list)
 
 
 class Search:
@@ -49,6 +44,9 @@ class Search:
     def lp_terms(self, P, form, max_tier, use_eqs=True, extra=(), sdp=True):
         """(terms, {eq_index: R}, M_extra): P + M_extra*P0 == sum terms +
         sum R*h; extra = [(m, -m*P0)] columns build M_extra = sum mu*m."""
+        if time_budget.expired():          # zero search alone takes seconds
+            self.log("  hết thời gian cho phép")
+            return None
         try:
             Ps = sp_.from_sympy(P, self.gens)
             extra = [(sp_.from_sympy(m, self.gens), sp_.from_sympy(c, self.gens))
@@ -69,6 +67,10 @@ class Search:
         group = find_group(len(self.gens), Ps, ws, hs)
         approx = close_under(numeric_zeros(self.gens, Ps, ws, eqs_expr, homog,
                                            zeros), group, homog)
+        # without a symmetry group the minimiser may miss conjugate zeros
+        # that are permutations of found ones; the kernel needs them all
+        approx = complete_permutations(self.gens, Ps, ws, eqs_expr, homog,
+                                       zeros, approx, group)
         self.log(f"  điểm dấu bằng: {len(zeros)} hữu tỉ, {len(approx)} vô tỉ"
                  " (tối ưu số)")
         keep = representative_rows(group) if group else None
@@ -85,6 +87,9 @@ class Search:
                 self.log("  hết thời gian cho phép")
                 return None
             gen.add_tier(**tier)
+            if time_budget.expired():      # the tier may be cut short
+                self.log("  hết thời gian cho phép")
+                return None
             cols = gen.ordered()
             if group:
                 cols = orbit_columns(cols, group, ws, hs)
@@ -94,9 +99,21 @@ class Search:
                                     [column_squares(c) for c in cols], self.nice)
             if lam is not None:
                 return self._terms(cols, lam, form, hs)
-        found = sdp_columns(gen, Ps, hs, extra, self.log, self.nice) \
-            if sdp and not time_budget.expired() else None   # all squares
+        # new roots from the LP dual: tried before the SDP only when there is
+        # no SDP; with one they rarely add a proof and would cost seconds first
+        price, first = sdp and max_tier, sdp_gram.cp is None
+        found = price and first and self._price(gen, Ps)
+        if not found and sdp and not time_budget.expired():
+            found = sdp_columns(gen, Ps, hs, extra, self.log, self.nice)
+        if not found and price and not first:
+            found = self._price(gen, Ps)
         return self._terms(*found, form, hs) if found else None
+
+    def _price(self, gen, Ps):
+        if time_budget.expired():
+            return None
+        got = price_and_resolve(gen, Ps, gen.ordered(), self.log, self.nice)
+        return (got.columns, got.lam) if got.status == 'FEASIBLE' else None
 
     def _structure(self):
         out = []
@@ -108,43 +125,13 @@ class Search:
         return out
 
     def _terms(self, cols, lam, form, hs):
-        origs = [i.poly for i in self.problem.ineqs]
-        merged, R, mextra = {}, {}, sp.Integer(0)
-        for j, v in sorted(lam.items()):
-            coef = sp.Rational(v.numerator, v.denominator)
-            for c in cols[j].members or [cols[j]]:
-                if c.kind == 'mult':
-                    mextra += coef * sp_.to_sympy(c.q, self.gens)
-                elif c.kind == 'eq':
-                    mono = sp.Mul(*[g**e for g, e in zip(self.gens, c.eq_mono)])
-                    R[c.eq_index] = R.get(c.eq_index, 0) + c.sign * coef * mono
-                else:
-                    key = (tuple(sorted(c.weight)), sp_.normal_key(c.q, True))
-                    merged.setdefault(key, [0, c])[0] += coef   # same W*q^2
-        terms = [Term(coef, [(form.weights[i][0], origs[i], form.weights[i][1])
-                             for i in c.weight], sp_.to_sympy(c.q, self.gens))
-                 for coef, c in merged.values()]
-        return terms, R, mextra
+        return solution_terms(self.problem, self.gens, cols, lam, form)
 
     def prove_factor(self, form):
         def run(f):
             found = self.lp_terms(f, form, 3, use_eqs=False, sdp=False)
             return found[0] if found else None
         return run
-
-
-def check_counterexample(problem, prep, log):
-    try:
-        cex = find_counterexample(problem, prep)
-    except ValueError:
-        log("bỏ qua tìm phản ví dụ: biểu thức có hệ số không hữu tỉ")
-        return None
-    if cex is None:
-        return None
-    pt = ", ".join(f"{g}={sp.Rational(v.numerator, v.denominator)}"
-                   for g, v in zip(problem.gens, cex))
-    return Result("DISPROVED", counterexample=cex,
-                  message=f"Phản ví dụ: {pt} cho giá trị âm.")
 
 
 def solve_core(problem, max_tier=len(TIERS), log=print, multiplier=None,
@@ -159,6 +146,9 @@ def solve_core(problem, max_tier=len(TIERS), log=print, multiplier=None,
     origs = [i.poly for i in problem.ineqs]
     B, ms = multiplier if multiplier else (sp.Integer(1), [])
     for form in prep.formulations:
+        if time_budget.expired():
+            log("  hết thời gian cho phép")
+            break
         log(f"Dạng: {form.name}")
         weights = [(g, origs[i], t) for i, (g, t) in enumerate(form.weights)]
         terms = None if multiplier else factor_terms(
@@ -192,9 +182,11 @@ def solve_core(problem, max_tier=len(TIERS), log=print, multiplier=None,
             log("  phần dư không chia hết cho ràng buộc đồng bậc hóa")
             continue
         ok, msg = verify(cert, problem)
-        cert = polish_certificate(cert, problem, nice) if ok else cert
+        cert = polish_certificate(reduce_term_count(cert, problem, nice),
+                                  problem, nice) if ok else cert
         if ok and nice and not is_nice(cert, problem.gens):
             log("  chứng chỉ đúng nhưng hệ số không đẹp: bỏ qua (chế độ đẹp)")
+            ordinary_incumbent.offer(cert, problem)
             continue
         if ok:
             return Result("PROVED", certificate=cert, message=msg)

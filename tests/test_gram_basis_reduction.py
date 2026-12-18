@@ -2,7 +2,7 @@ import unittest
 
 import sympy as sp
 
-from szl import sparse_poly as sp_
+from szl import sparse_poly as sp_, time_budget
 from szl.gram_basis_reduction import flat_directions, flat_rows, newton_monomials
 from szl.numeric_equality_points import numeric_zeros
 from szl.problem_parser import build_problem
@@ -14,6 +14,9 @@ FLAT = (1 - a * b) ** 2 * (a ** 2 + b ** 2 - 2) + (2 - a - b) ** 2
 
 
 class BasisReduction(unittest.TestCase):
+    def setUp(self):
+        time_budget.start(None)     # no deadline left over from another test
+
     def test_newton_polytope_drops_monomials_outside(self):
         # a^4 + b^4 + 1: half Newton polytope = triangle (0,0),(2,0),(0,2)
         P = sp_.from_sympy(a ** 4 + b ** 4 + 1, [a, b])

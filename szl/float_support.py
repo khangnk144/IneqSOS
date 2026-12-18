@@ -4,11 +4,15 @@ the proposed columns and checks the result against the original system.
 """
 import numpy as np
 
+from . import time_budget
+
 try:
     from scipy import sparse
     from scipy.optimize import Bounds, LinearConstraint, linprog, milp
 except ImportError:          # scipy is optional
     linprog = milp = None
+
+RESIDUAL_SECONDS = 5.0       # residual_support's own HiGHS time limit
 
 
 def _dense(A, b, nrows):
@@ -81,8 +85,11 @@ def propose_support(A, b, nrows, costs=None):
 
 def min_support(A, b, nrows, sizes, time_limit=10.0, tol=1e-9):
     """MILP proposal of the support with the fewest squares:
-    min sum sizes_j z_j  s.t.  A lam = b, 0 <= lam_j <= U z_j, z binary."""
-    if milp is None or not A:
+    min sum sizes_j z_j  s.t.  A lam = b, 0 <= lam_j <= U z_j, z binary.
+    The MILP gets at most a share of what is left of the solve: None when
+    too little is left."""
+    time_limit = time_budget.clip_highs(time_limit)
+    if milp is None or not A or not time_limit:
         return None
     M, rhs = _dense(A, b, nrows)
     scale = np.abs(M).max(axis=0)
@@ -103,5 +110,26 @@ def min_support(A, b, nrows, sizes, time_limit=10.0, tol=1e-9):
                bounds=Bounds(np.zeros(2 * n), np.r_[np.full(n, U), np.ones(n)]),
                options={"time_limit": time_limit})
     if res.x is None:
+        return None
+    return sorted(int(j) for j in np.where(res.x[:n] > tol)[0])
+
+
+def residual_support(A, b, nrows, tol=1e-9, time_limit=RESIDUAL_SECONDS):
+    """Columns of a float least-L1-residual combination: when A lam = b has
+    no solution they are still the dictionary's most useful columns, a good
+    seed for a small restricted master.  None without scipy, on failure or
+    when the solve has too little time left."""
+    time_limit = time_budget.clip_highs(time_limit)
+    if linprog is None or not A or not time_limit:
+        return None
+    M, rhs = _dense(A, b, nrows)
+    scale = np.abs(M).max(axis=0)
+    scale[scale == 0] = 1.0
+    n, eye = M.shape[1], np.eye(nrows)
+    c = np.r_[np.zeros(n), np.ones(2 * nrows)]
+    res = linprog(c, A_eq=np.hstack([M / scale, eye, -eye]), b_eq=rhs,
+                  bounds=(0, None), method="highs-ds",
+                  options={"time_limit": time_limit})
+    if res.status != 0:
         return None
     return sorted(int(j) for j in np.where(res.x[:n] > tol)[0])

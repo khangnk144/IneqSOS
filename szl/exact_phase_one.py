@@ -7,7 +7,8 @@ Farkas certificate: A^T y >= 0 and b^T y < 0 (checked before returning).
 from fractions import Fraction
 
 
-def phase_one(columns, b, nrows, max_pivots=20000):
+def phase_one(columns, b, nrows, max_pivots=20000, stop=None):
+    """stop(): optional callable; True ends the search as 'BUDGET'."""
     n = len(columns)
     sign = [(-1 if b.get(i, 0) < 0 else 1) for i in range(nrows)]
     width = n + nrows
@@ -26,6 +27,8 @@ def phase_one(columns, b, nrows, max_pivots=20000):
             if v and (j < n or j == width):
                 r[j] -= v
     for _ in range(max_pivots):
+        if stop is not None and stop():
+            return "BUDGET", None
         enter = next((j for j in range(width) if r[j] < 0), None)
         if enter is None:
             break

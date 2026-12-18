@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import sympy as sp
 
-from . import search_options, time_budget
+from . import ordinary_incumbent, search_options, time_budget
 from .preprocess import prepare
 from .certificate import Certificate, Term, sum_of_terms, verify
 from .nice_solution import is_nice
@@ -201,5 +201,6 @@ def try_equality_elimination(problem, max_tier, log, nice, try_multipliers,
         return None
     if nice and not is_nice(cert, problem.gens):
         log("  chứng chỉ đúng nhưng hệ số không đẹp: bỏ qua (chế độ đẹp)")
+        ordinary_incumbent.offer(cert, problem)
         return None
     return Result("PROVED", certificate=cert, message=msg)

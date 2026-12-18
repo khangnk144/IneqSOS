@@ -4,13 +4,16 @@ the SDP can find an INTERIOR point (exact rounding needs one).
 1. Newton polytope: if T = sum q_i^2 then 2*supp(q_i) lies in the Newton
    polytope of T.  Monomials outside it are the "zeros at infinity" that keep
    every Gram matrix singular (e.g. (1-ab)^2(a^2+b^2-2)+(2-a-b)^2).
+   With weights: if every weight W has only positive coefficients, then
+   Newt(W) + 2*supp(q_i) lies in Newt(T) for each term W q_i^2 (see
+   sdp_gram._blocks for why a mixed-sign weight breaks this).
 2. Flat zeros: at an equality point p with T(p + s v) = O(s^(2m)), each
    q_i(p + s v) = O(s^m), since W q_i^2 <= T near p (W(p) > 0).  Directions v
    come from the kernel of the Hessian of T at p.
 
 Both are necessary conditions, so no certificate is lost.  They need T to
 have no equality multipliers (R_k h_k could cancel anything); (1) also needs
-W = 1 for every block, (2) a point p inside the domain (all g_i(p) > 0)."""
+positive-coefficient weights, (2) a point p inside the domain (all g_i(p) > 0)."""
 from fractions import Fraction
 from functools import lru_cache
 
@@ -20,7 +23,7 @@ import sympy as sp
 from . import factor_candidates as fc
 from . import sparse_poly as sp_
 from . import time_budget
-from .conjugate_point_kernel import short_integer_basis
+from .conjugate_point_kernel import restricts, short_integer_basis
 
 try:
     from scipy.optimize import linprog
@@ -28,24 +31,29 @@ except ImportError:          # scipy is optional
     linprog = None
 
 
-def newton_monomials(mons, supports):
-    """The m in mons with 2m in the convex hull of `supports` (exponents)."""
+def newton_monomials(mons, supports, weight=None, memo=None):
+    """The m in mons with w + 2m in the convex hull of `supports` (exponents)
+    for every exponent w of `weight` (default: w = 0 only).  memo: a dict
+    shared by calls with the same supports, {point: inside}."""
     pts = np.array(sorted(supports), dtype=float)
-    if linprog is None or not len(pts):
+    if linprog is None or not len(pts) or not mons:
         return mons
-    have = {tuple(2 * e for e in m) for m in mons} & set(supports)
+    have = set(supports)
+    memo = {} if memo is None else memo
     A = np.vstack([pts.T, np.ones(len(pts))])
-    out = []
-    for m in mons:
-        x = tuple(2 * e for e in m)
+
+    def inside(x):
         if x in have:
-            out.append(m)
-            continue
-        res = linprog(np.zeros(len(pts)), A_eq=A, b_eq=np.r_[x, 1.0],
-                      bounds=(0, None), method="highs")
-        if res.status != 2:          # only a proven "infeasible" removes m
-            out.append(m)
-    return out
+            return True
+        if x not in memo:
+            res = linprog(np.zeros(len(pts)), A_eq=A, b_eq=np.r_[x, 1.0],
+                          bounds=(0, None), method="highs")
+            memo[x] = res.status != 2    # only a proven "infeasible" removes m
+        return memo[x]
+    shifts = list(weight) if weight else [(0,) * len(mons[0])]
+    return [m for m in mons
+            if all(inside(tuple(a + 2 * e for a, e in zip(w, m)))
+                   for w in shifts)]
 
 
 def flat_directions(P, zeros, gens_n):
@@ -99,9 +107,9 @@ def binding(mons, pts, approx, rows):
     def exact(p):
         return any(sp_.evaluate({m: Fraction(1)}, p) for m in mons)
 
-    def approx_ok(p):
-        return any(np.prod([x ** e for x, e in zip(p, m)]) for m in mons)
-    return ([p for p in pts if exact(p)], [p for p in approx if approx_ok(p)],
+    # a float point is never exactly on that locus, only negligibly close
+    return ([p for p in pts if exact(p)],
+            [p for p in approx if restricts(mons, p)],
             [r for r in rows if any(r)])
 
 

@@ -9,7 +9,7 @@ from szl.certificate import verify
 from szl.conjugate_point_kernel import invariant_kernel, rational_kernel
 from szl.nice_solution import is_nice
 from szl.problem_parser import build_problem
-from szl import sparse_poly as sp_
+from szl import sparse_poly as sp_, time_budget
 from tests.test_end_to_end import run
 
 a, b, c = sp.symbols("a b c", real=True)
@@ -48,6 +48,9 @@ class ConjugateKernel(unittest.TestCase):
 
 
 class EndToEnd(unittest.TestCase):
+
+    def setUp(self):
+        time_budget.start(None)     # no deadline left over from another test
 
     def test_cyclic_inequality_with_irrational_equality(self):
         problem, res = run("a,b,c", "a>=0,b>=0,c>=0,a+b+c=6",

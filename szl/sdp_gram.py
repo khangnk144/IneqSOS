@@ -7,51 +7,64 @@ The float SDP solution is pushed to the interior (max min-eigenvalue), then
 rounded to rationals and projected EXACTLY onto the linear constraints; an
 exact LDL^T shows each Q_W >= 0 and turns it into squares.  The result is
 handed back as ordinary columns + lambdas, so the usual assembly and the
-independent exact verification still decide.  Optional: needs cvxpy.
+independent exact verification still decide.  The float SDP needs cvxpy;
+the exact contraction fallback (forced_gram_certificate) does not.
+Order when there is no interior point: numeric facial reduction first (it
+sees kernels that are combinations of features, and reuses the Grams the
+SDP just paid for), then the exact contraction of the original blocks,
+which can also finish without any float solver.
 """
-import warnings
 from fractions import Fraction
-
-import numpy as np
-from scipy import sparse
 
 from . import gram_basis_reduction as gbr
 from . import numeric_equality_points as nz
+from . import numeric_facial_reduction as nfr
 from . import sparse_poly as sp_
 from . import search_options, time_budget
 from .conjugate_point_kernel import rational_kernel
 from .exact_gram_rounding import GramSystem, gram_columns
+from .forced_gram_certificate import fallback
+from .forced_gram_contraction import size
+from .sdp_float_solve import cp, float_solution   # cp: None without cvxpy
 from .symmetric_gram import orbit_blocks, orbit_columns_from, orbit_poly
-
-try:
-    import cvxpy as cp
-except ImportError:          # optional dependency
-    cp = None
 
 SDP_WF, MAX_BLOCK, MAX_UNKNOWNS = 3, 40, 6000
 ROUND_DENOMS = (1, 12, 120, 10**4, 10**6)
 NICE_DENOMS = (1, 12, 120)     # bigger denominators never give nice squares
 
 
-def _blocks(gen, extra=()):
-    """[(ids, W, basis)] with basis = sparse polys spanning the allowed q's."""
-    out = []
+def _blocks(gen, extra=(), log=None):
+    """[(ids, W, basis)] with basis = sparse polys spanning the allowed q's.
+    A block whose approximate-point kernel is not rational is dropped
+    (log says how many: otherwise the SDP silently has fewer blocks)."""
+    out, dropped = [], 0
     pure = not gen.eqs              # T = sum W z^T Q z exactly: see gbr
     inner = [p for p in gen.zeros
              if all(sp_.evaluate(w, p) > 0 for w in gen.weights)]
     flats = gbr.flat_directions(gen.P, inner, gen.n) if pure else []
     support = set(gen.P).union(*[set(p) for _, p in extra])
-    for ids, W in gen._weights(SDP_WF):
+    weights = gen._weights(SDP_WF)
+    # Newton pruning: sum_W W q^2 = P - sum mu_j extra_j, so its support
+    # lies in `support`.  For a generic direction c the c-leading
+    # term of W q^2 is lead(W) lead(q)^2; when EVERY weight that can enter
+    # the certificate has only positive coefficients these leading terms
+    # are all positive and cannot cancel, hence w + 2m in Newt(support) for
+    # w in supp W, m in supp q.  One mixed-sign weight (3 - a, a lemma) can
+    # cancel the others' extreme terms, and R h columns can cancel anything:
+    # then no pruning at all.
+    prune = pure and all(c > 0 for _, W in weights for c in W.values())
+    memo = {}                       # hull tests shared by all blocks
+    for ids, W in weights:
         degs = gen._q_degrees(sp_.degree(W))
         if not degs:
             continue
         k = max(degs)
         mons = sp_.monomials_of_degree(gen.n, k) if gen.homog \
             else sp_.monomials_up_to(gen.n, k)
-        if pure and not gen.weights:
-            mons = gbr.newton_monomials(mons, support)
+        if prune:
+            mons = gbr.newton_monomials(mons, support, W, memo)
         pts = [p for p in gen.zeros if sp_.evaluate(W, p) > 0]
-        approx = [p for p in gen.approx if nz.positive(W, p)]
+        approx = nz.positive_points(W, gen.approx, gen.zeros, gen.homog)
         rows = gbr.flat_rows(mons, [f for f in flats if f[0] in pts], k)
         # after Newton pruning every kept monomial may vanish at a point
         # (the origin, a vertex e_i): that point restricts nothing
@@ -64,10 +77,13 @@ def _blocks(gen, extra=()):
             ints = [[int(i == j) for j in range(len(mons))]
                     for i in range(len(mons))]
         if not ints or len(ints) > MAX_BLOCK:
+            dropped += bool(approx) and ints is None
             continue
         basis = [{m: Fraction(v) for m, v in zip(mons, vec) if v}
                  for vec in ints]
         out.append((ids, W, basis))
+    if dropped and log:
+        log(f"  SDP: bỏ {dropped} khối (không có cơ sở hữu tỉ)")
     return out
 
 
@@ -93,64 +109,14 @@ def _unknowns(gen, blocks, hs, extra, orbit=None):
     return polys, kinds
 
 
-def _float_solution(blocks, polys, kinds, P, rows):
-    """Interior SDP point as {unknown index: float}, or None."""
-    ridx = {m: r for r, m in enumerate(rows)}
-    b = np.array([float(P.get(m, 0)) for m in rows])
-    Qs = [cp.Variable((len(Z), len(Z)), symmetric=True) for _, _, Z in blocks]
-    free = [u for u, kd in enumerate(kinds) if kd[0] != "Q"]
-    x = cp.Variable(len(free)) if free else None
-    lhs = 0
-    for bi, (_, _, Z) in enumerate(blocks):
-        n = len(Z)
-        A = sparse.lil_matrix((len(rows), n * n))
-        for u, kd in enumerate(kinds):
-            if kd[0] == "Q" and kd[1] == bi:
-                _, _, i, j = kd
-                for m, c in polys[u].items():   # entries (i,j) and (j,i)
-                    v = float(c) / (2 if i < j else 1)
-                    A[ridx[m], j * n + i] += v
-                    if i < j:
-                        A[ridx[m], i * n + j] += v
-        lhs = lhs + A.tocsr() @ cp.vec(Qs[bi], order="F")
-    if free:
-        A = sparse.lil_matrix((len(rows), len(free)))
-        for col, u in enumerate(free):
-            for m, c in polys[u].items():
-                A[ridx[m], col] += float(c)
-        lhs = lhs + A.tocsr() @ x
-    t = cp.Variable()
-    cons = [lhs == b, t <= 1] + [Q - t * np.eye(Q.shape[0]) >> 0 for Q in Qs]
-    cons += [x[col] >= 0 for col, u in enumerate(free) if kinds[u][0] == "mu"]
-    prob = cp.Problem(cp.Maximize(t), cons)
-    left = time_budget.remaining()
-    opts = {"time_limit_secs": left} if left is not None else {}
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            prob.solve(solver=cp.SCS, eps=1e-9, max_iters=200000, **opts)
-    except (cp.error.SolverError, ValueError, ArithmeticError):
-        return None
-    if prob.status not in ("optimal", "optimal_inaccurate") or \
-            not np.isfinite(t.value) or t.value < 1e-7:
-        return None                  # no strictly feasible point: rounding fails
-    vals = {}
-    for u, kd in enumerate(kinds):
-        if kd[0] == "Q":
-            vals[u] = float(Qs[kd[1]].value[kd[2], kd[3]])
-    for col, u in enumerate(free):
-        vals[u] = float(x.value[col])
-    return vals
-
-
 def sdp_columns(gen, P, hs, extra, log, nice=False):
     """(columns, {index: lambda}) for Search._terms, or None.  With a
     symmetry group, a G-invariant certificate (orbit sums) is tried first."""
-    if cp is None:
-        return None
-    blocks = _blocks(gen, extra)
+    blocks = _blocks(gen, extra, log)
     if not blocks:
         return None
+    if cp is None:
+        return _contracted(gen, blocks, P, hs, extra, log, nice)
     ob = orbit_blocks(blocks, gen.group, gen.weights) \
         if len(gen.group) > 1 and search_options.symmetric else None
     if ob:
@@ -161,18 +127,49 @@ def sdp_columns(gen, P, hs, extra, log, nice=False):
                                                         gen.weights))
         if found:
             return found
-    return _solve(gen, blocks, P, hs, extra, log, nice)
+    found = _solve(gen, blocks, P, hs, extra, log, nice)
+    if found is not None or time_budget.expired():
+        return found
+    return _contracted(gen, blocks, P, hs, extra, log, nice)
+
+
+def _contracted(gen, blocks, P, hs, extra, log, nice):
+    """Exact facial reduction (no float solver needed); with cvxpy the SDP
+    retries on the smaller blocks, where an interior point is likelier."""
+    resolve = (lambda bl: _solve(gen, bl, P, hs, extra, log, nice)) \
+        if cp is not None else None
+    return fallback(blocks, lambda bl: _unknowns(gen, bl, hs, extra), P, log,
+                    resolve)
 
 
 def _solve(gen, blocks, P, hs, extra, log, nice, orbit=None, split=None):
-    polys, kinds = _unknowns(gen, blocks, hs, extra, orbit)
-    if len(polys) > MAX_UNKNOWNS or time_budget.expired():
-        return None
-    rows = sorted({m for p in polys for m in p} | set(P))
-    log(f"  SDP{' đối xứng' if orbit else ''}: {len(blocks)} khối Gram, "
-        f"{len(polys)} ẩn")
-    vals = _float_solution(blocks, polys, kinds, P, rows)
-    if vals is None or time_budget.expired():
+    """Float SDP + exact rounding.  When the SDP has no interior point the
+    float Grams' rational kernels shrink the blocks and it is solved again
+    (not for orbit blocks: their columns are rebuilt from the fixed orbits)."""
+    for _ in range(nfr.ROUNDS + 1):
+        polys, kinds = _unknowns(gen, blocks, hs, extra, orbit)
+        if len(polys) > MAX_UNKNOWNS or time_budget.expired():
+            return None
+        rows = sorted({m for p in polys for m in p} | set(P))
+        log(f"  SDP{' đối xứng' if orbit else ''}: {len(blocks)} khối Gram, "
+            f"{len(polys)} ẩn")
+        vals, t, grams = float_solution(blocks, polys, kinds, P, rows)
+        if vals is not None:
+            return _rounded(blocks, polys, kinds, P, rows, vals, nice, log,
+                            split)
+        if t is None or orbit is not None or time_budget.expired():
+            return None
+        smaller = nfr.restrict(blocks, grams)
+        if not smaller:              # nothing shrank, or no square left
+            return None
+        log(f"  khử mặt số: {size(blocks)} -> {size(smaller)} đặc trưng")
+        blocks = smaller
+    return None
+
+
+def _rounded(blocks, polys, kinds, P, rows, vals, nice, log, split):
+    """Exact certificate columns from the rounded float point, or None."""
+    if time_budget.expired():
         return None
     rank = {"R": 0, "Q": 1, "mu": 3}       # who absorbs the rounding error
     priority = sorted(range(len(polys)), key=lambda u: rank[kinds[u][0]] + (

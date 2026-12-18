@@ -5,94 +5,31 @@
   3. multiply by M = B + sum mu_i m_i > 0, the mu_i found by the same LP
      (B > 0 off the origin, m_i >= 0 on the domain), so F = [SOS]/M;
   4. split the domain by variable order, one representative per orbit of a
-     symmetry group G (checked exactly on F and on the hypotheses).
+     symmetry group G (checked exactly on F and on the hypotheses);
+  5. last: M = 1 + sum mu_i m_i with a tiny low-degree pool (see
+     multiplier_schedule), so no earlier result can change.
 """
 from dataclasses import replace
-from itertools import combinations_with_replacement, permutations
+from itertools import permutations
 
 import sympy as sp
 
 from .preprocess import prepare
 from .problem_parser import Inequality
-from . import search_options, time_budget
+from . import ordinary_incumbent, search_options, time_budget
 from .certificate import verify
 from .bernstein_interval import try_bernstein
 from .degree_ladder import try_degree_ladder
 from .equality_elimination import try_eliminations_and_multipliers
 from .lemma_route import try_lemmas
+from .ordinary_fallback import add_ordinary_proof
+# re-exported: callers and tests import the multiplier routes from here
+from .multiplier_schedule import (  # noqa: F401
+    try_multipliers, try_small_multipliers)
 from .radical_variables import as_variables, has_radicals, map_back
 from .sos_solver import Result, TIERS, check_counterexample, solve_core
 
 MAX_SPLIT_VARS = 4
-
-
-def _products(polys, deg, exact, gens):
-    """Products (with repetition) of the given polys with total degree deg
-    (or <= deg when not exact)."""
-    out = []
-    for r in range(1, deg + 1):
-        for combo in combinations_with_replacement(polys, r):
-            m = sp.expand(sp.Mul(*combo))
-            if m.is_number:
-                continue
-            d = sp.Poly(m, *gens).total_degree()
-            if (d == deg) if exact else (0 < d <= deg):
-                out.append(m)
-    return list(dict.fromkeys(out))
-
-
-def multiplier_schedule(problem):
-    """(B, [m_i]) pairs, increasing degree.  B > 0 off the origin and every
-    m_i >= 0 on the domain, so M = B + sum mu_i m_i (mu_i >= 0) is > 0."""
-    gens = problem.gens
-    gs = [sp.expand(i.poly) for i in problem.ineqs]
-    nonneg = {i.poly for i in problem.ineqs} >= set(gens)
-    prep = prepare(problem)
-    # a + b + c = k makes the problem homogeneous in effect: then M should be
-    # homogeneous too ((a+b+c)^2, ab+bc+ca, ...), as in hand proofs
-    homog = prep.P == 0 or sp.Poly(prep.P, *gens).is_homogeneous or \
-        any(f.slice_eq is not None for f in prep.formulations)
-    s1, s2 = sp.Add(*gens), sp.Add(*[g**2 for g in gens])
-    out = []
-    for d in (1, 2, 3, 4):
-        if nonneg and d <= 3:
-            base = s1**d if homog else (1 + s1)**d
-            ms = _products(list(gens) + gs, d, homog, gens)
-        elif d % 2 == 0:
-            base = s2**(d // 2) if homog else (1 + s2)**(d // 2)
-            ms = _products([g**2 for g in gens], d, homog, gens) + \
-                _products(gs, d, homog, gens)
-        else:
-            continue
-        out.append((sp.expand(base), [m for m in ms if m != 0]))
-    return out
-
-
-def _origin_ok(problem, M):
-    """M >= 0 everywhere on the domain and M = 0 only at the origin; there F
-    must be defined and >= 0 (or M must never vanish)."""
-    zero = {g: 0 for g in problem.gens}
-    if M.subs(zero) > 0 or any(e.subs(zero) != 0 for e in problem.eqs):
-        return True                  # (or the origin is not in the domain)
-    val = sp.simplify(problem.target.subs(zero))
-    if not val.is_finite:          # F undefined at the origin: not in domain
-        return True
-    return bool(val >= 0)
-
-
-def try_multipliers(problem, max_tier, log, nice=False):
-    """LP searches the multiplier itself: M*F = SOS with M = B + sum mu_i m_i."""
-    for B, ms in multiplier_schedule(problem):
-        if time_budget.expired():
-            return None
-        if not _origin_ok(problem, B):
-            continue
-        log(f"Thử nhân với M = {sp.sstr(sp.factor(B))} + tổ hợp không âm của "
-            f"{len(ms)} đại lượng không âm (LP tự chọn hệ số)")
-        res = solve_core(problem, max_tier, log, multiplier=(B, ms), nice=nice)
-        if res.status == "PROVED":
-            return res
-    return None
 
 
 def _invariant(problem, perm):
@@ -129,6 +66,9 @@ def try_case_split(problem, max_tier, log, nice=False):
         f"(nhóm đối xứng cấp {len(group)})")
     branches = []
     for order in reps:
+        if time_budget.expired():      # every branch must be proved
+            log("  hết thời gian cho phép")
+            return None
         xs = [problem.gens[i] for i in order]
         label = " >= ".join(str(x) for x in xs)
         extra = [Inequality(xs[k] - xs[k + 1], False, f"{xs[k]}>={xs[k + 1]}")
@@ -169,8 +109,27 @@ def solve(problem, max_tier=len(TIERS), log=print, nice=False,
           time_limit=None, lemmas=False, symmetric=False):
     """nice=True: only certificates with small rational numbers (k/D with a
     small D); may give UNKNOWN where the default mode finds an ugly proof.
+    If so, Result.ordinary may carry a verified ordinary (not nice) proof
+    found within the same time limit; one that passes is_nice makes the
+    result PROVED.
     time_limit (seconds): stop searching after it and answer UNKNOWN.
     lemmas / symmetric: see search_options."""
+    ordinary_incumbent.reset(problem if nice else None)
+    try:
+        res = _search(problem, max_tier, log, nice, time_limit, lemmas,
+                      symmetric)
+        if nice and res.status == "UNKNOWN":    # inside the same time limit
+            add_ordinary_proof(
+                res, lambda limit: _search(problem, max_tier, log, False,
+                                           limit, lemmas, symmetric),
+                problem.gens, log)
+        return res
+    finally:                    # no state leaks into the next solve()
+        ordinary_incumbent.reset()
+        time_budget.start(None)
+
+
+def _search(problem, max_tier, log, nice, time_limit, lemmas, symmetric):
     time_budget.start(time_limit)
     search_options.set_options(lemmas, symmetric)
     cex = check_counterexample(problem, prepare(problem), log)
@@ -191,7 +150,8 @@ def solve(problem, max_tier=len(TIERS), log=print, nice=False,
             or try_degree_ladder(problem, max_tier, log, nice) \
             or try_bernstein(problem, max_tier, log, nice) \
             or try_lemmas(problem, max_tier, log, nice, try_multipliers) \
-            or try_case_split(problem, max_tier, log, nice)
+            or try_case_split(problem, max_tier, log, nice) \
+            or try_small_multipliers(problem, max_tier, log, nice)
     if found:
         return found
     if time_budget.expired():
