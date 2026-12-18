@@ -1,4 +1,4 @@
-"""LP layer regression tests, taken from the hand traces in the spec PDF."""
+"""LP layer regression tests, taken from systems traced by hand."""
 import unittest
 from fractions import Fraction as Fr
 

@@ -65,7 +65,7 @@ class OtherVerdicts(unittest.TestCase):
         self.assertEqual(res.status, "DISPROVED")
 
     def test_motzkin_only_via_multiplier(self):
-        # Motzkin is not a polynomial SOS (spec section 26): the direct search
+        # Motzkin is not a polynomial SOS: the direct search
         # must fail, and only the multiplier strategy may prove it.
         problem, res = run("x,y", "", "x^4*y^2+x^2*y^4+1-3*x^2*y^2", max_tier=1)
         self.assertEqual(res.status, "PROVED", res.message)
@@ -126,7 +126,7 @@ class Multipliers(unittest.TestCase):
 
 
 class CheckerRejects(unittest.TestCase):
-    """Spec section 22: the checker must refuse tampered certificates."""
+    """The checker must refuse tampered certificates."""
 
     def setUp(self):
         self.problem = build_problem("x,y", "", "x^2+y^2")

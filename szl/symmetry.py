@@ -1,4 +1,4 @@
-"""Exact symmetry reduction (spec section 04).
+"""Exact symmetry reduction.
 
 If a permutation group G of the variables leaves P, the hypothesis set and the
 equality set invariant (checked exactly), every certificate can be averaged

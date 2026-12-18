@@ -1,4 +1,4 @@
-"""Top-level strategy schedule (spec sections 04 and 26):
+"""Top-level strategy schedule:
 
   1. counterexample search;
   2. direct search (solve_core);

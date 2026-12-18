@@ -1,4 +1,4 @@
-"""Exact phase-I simplex with Bland's rule (spec section 18).
+"""Exact phase-I simplex with Bland's rule.
 
 Solves A lambda = b, lambda >= 0 over the rationals.  Columns are sparse dicts
 {row: Fraction}.  Returns ('FEASIBLE', x) or ('INFEASIBLE', y) where y is a

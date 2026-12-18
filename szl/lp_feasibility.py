@@ -1,6 +1,6 @@
 """Solve A lambda = b, lambda >= 0 exactly.
 
-Order of attack (spec sections 15-18):
+Order of attack:
   1. small systems: the lpsolve heuristic (from SUI Zhen-lin's lpsos) on all columns;
   2. a float LP (HiGHS if scipy is installed, else numpy simplex) proposes a
      support S -- a suggestion only;

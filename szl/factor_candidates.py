@@ -61,7 +61,7 @@ def _exact_kernel(mons, points):
 
 
 def kernel_forms(mons, points, H, budget, approx=(), ints=None):
-    """Spec section 11: q = c^T m must satisfy V c = 0 (V = monomial values at
+    """A square q = c^T m must satisfy V c = 0 (V = monomial values at
     the equality points).  Take an exact integer basis of ker V and yield
     small integer combinations of it -- reaches q with large coefficients
     that blind enumeration never sees."""

@@ -1,4 +1,4 @@
-"""Orchestration of the SUI pipeline (spec section 03):
+"""Orchestration of the SUI pipeline:
 counterexample search -> tier 0 (factor) -> tiers of column generation + LP
 -> independent verification."""
 
