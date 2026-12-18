@@ -48,8 +48,9 @@ Every run also writes:
 
 ## Features
 
-- **Exact certificates.** All arithmetic is rational (`fractions.Fraction`,
-  SymPy). Each certificate is independently verified by exact expansion.
+- **Exact certificates.** Certificates are built and checked in rational
+  arithmetic (`fractions.Fraction`, SymPy); floating point only guides the
+  search. Each certificate is independently verified by exact expansion.
 - **Conditions of any kind.**
   - Inequalities `g ≥ 0` / `g > 0` become weights `W · q²`.
   - Equalities get polynomial multipliers.
@@ -64,8 +65,9 @@ Every run also writes:
   - Irrational equality points are found numerically. They are used only to
     prune the search, never to prove anything.
   - Full sets of algebraic conjugates are turned into rational linear
-    conditions. When the numeric search finds only part of such a set, the
-    coordinate permutations of the points that are zeros as well are added.
+    conditions. The numeric search may find only part of such a set, so
+    every coordinate permutation of a found point is also tried, and kept
+    when it is an equality point too.
 - **Radical constants.** A constant such as `sqrt(21)` or `2^(1/3)` is turned
   into a new variable s with s > 0 and s^k = n. The certificate found is then
   mapped back.
@@ -78,8 +80,9 @@ Every run also writes:
     low-degree terms, limited to shapes the verifier can check.
 - **New roots from the LP dual.** When the exact LP has no solution, its
   checked Farkas separator shows which new squares could help. They are added
-  and the LP is solved again. The separator only proposes columns; it is never
-  taken as evidence that the inequality is false.
+  and the LP is solved again. This runs after the SDP stage, or before it when
+  `cvxpy` is missing. The separator only proposes columns; it is never taken
+  as evidence that the inequality is false.
 - **SDP stage (optional, needs `cvxpy`).** When no finite list of candidate
   squares works, the program searches over all Gram matrices:
   1. A strictly feasible (interior) solution is computed with SCS.
@@ -88,9 +91,11 @@ Every run also writes:
   4. Positive semidefiniteness is proved by an exact LDLᵀ decomposition.
 
   When no interior point exists, facial reduction removes the directions
-  that every solution must leave unused. This is done exactly in rational
-  arithmetic, which also works without `cvxpy`, or from the numeric SDP
-  solution. The SDP is then solved again on the smaller blocks.
+  that no certificate can use, so the blocks get smaller:
+  - exactly, from the linear system alone; this also runs without `cvxpy`
+    and may already settle the problem;
+  - numerically, when the SDP solution is singular; the SDP is then solved
+    again on the smaller blocks.
 - **Gram basis reduction.** Necessary conditions shrink the basis so that an
   interior point exists:
   - vanishing at the equality points;
@@ -193,9 +198,9 @@ parse → preprocess (positive denominator, homogenise, scale)
       → equality points (exact + numeric) → kernel bases (LLL-reduced)
       → tier 0: factorisation
       → tiers 1–4: column generation  {W·q²}  +  exact LP  A·λ = b, λ ≥ 0
-      → new roots from the LP's Farkas separator, LP solved again
       → SDP: Gram matrices → facial reduction → interior point
              → exact rounding → exact LDLᵀ
+      → new roots from the LP's Farkas separator, LP solved again
       → strategies: multipliers M·F, lemmas, case split, radical variables
       → merge squares, drop dependent terms → independent exact verification
       → text / Maple / LaTeX
