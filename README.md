@@ -305,6 +305,15 @@ This project would not exist without the following work.
 
 - **SUI Zhen-lin**, author of `lpsos`, the Maple program behind the SUI
   sum-of-squares method that this project re-implements and extends.
+- **SUI Zhen-lin** (隋振林), *一个求线性方程组非负解的通用程序* (A general
+  program for non-negative solutions of linear equations), Journal of
+  Guangdong University of Education 33(3) (2013), 32–35. The `lpsolve`
+  procedure, a simplified simplex method on which `lpsos` is built;
+  `szl/lpsolve_heuristic.py` re-implements it.
+- **LIU Bao-qian** (刘保乾), *多项式非负分拆算法的若干改进和补充* (Improved
+  methods of nonnegative decomposition algorithms for polynomials), Journal
+  of Shantou University (Natural Science) 28(3) (2013), 18–28. Related work:
+  the `agl2012_lsos` decomposition program built on `lpsolve`.
 - **Nguyễn Quốc Anh**, *Chứng minh bất đẳng thức bằng phương pháp phân tích
   bình phương với sự trợ giúp của máy vi tính* (Proving inequalities by
   sum-of-squares decomposition with the help of a computer), Tạp chí
