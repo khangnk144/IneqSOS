@@ -1,5 +1,7 @@
 # IneqSOS — exact sum-of-squares proofs for polynomial inequalities
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 IneqSOS proves inequalities of the form **F ≥ 0** under polynomial conditions
 (a, b, c ≥ 0, a + b + c = 3, …) and returns an **exact, independently verified
 certificate**: F is written as a sum of squares (SOS), possibly weighted by the
@@ -338,6 +340,22 @@ This project would not exist without the following work.
   S. Boyd**, *Conic optimization via operator splitting and homogeneous
   self-dual embedding*, JOTA 169 (2016) (SCS).
 - The **SymPy**, **NumPy** and **SciPy** (HiGHS) projects.
+
+---
+
+## License
+
+IneqSOS is released under the [MIT License](LICENSE).
+Copyright © 2026 khangnk144.
+
+You may use, copy, modify and distribute it, also commercially, provided the
+copyright notice and the license text are kept in every copy or substantial
+portion. The software is provided "as is", without warranty of any kind.
+
+Third-party components are not bundled; they are installed separately and
+remain under their own licenses: SymPy, NumPy and SciPy (BSD 3-Clause), CVXPY
+(Apache 2.0) and SCS (MIT). The papers cited above are the property of their
+authors and publishers and are not distributed with this repository.
 
 ---
 
