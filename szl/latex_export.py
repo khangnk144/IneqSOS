@@ -10,7 +10,9 @@ from .certificate_text import cyclic_groups
 
 def _base(e):
     s = sp.latex(e)
-    return f"\\left({s}\\right)" if e.is_Add else s
+    # a negative factor such as the weight -xy would read as a subtraction
+    neg = e.is_Mul and e.could_extract_minus_sign()
+    return f"\\left({s}\\right)" if e.is_Add or neg else s
 
 
 def _power(base, k):
@@ -66,6 +68,23 @@ def latex_text(cert, gens, target="F", cyc=True):
     body = " \\\\\n&+ ".join(rows)
     return "\n".join(["$$\\begin{aligned}", head + body + tail,
                       "\\end{aligned}$$"])
+
+
+def quotient_latex(quot, target="F", eqs=()):
+    """The identity  M (F) = S  (one square per row on the right); the
+    hypothesis factors of a conditional quotient print as weights.  With
+    equalities the identity holds on them only, and a last row says so."""
+    from .certificate import Term
+    tex = lambda sq: [term_tex(Term(s.coef, [(w, w, "") for w in getattr(
+        s, "weights", ())], s.root), {}) for s in sq]
+    den = " + ".join(tex(quot.den))
+    rows = tex(quot.num) or ["0"]
+    head = f"\\Big( {den} \\Big) \\left({target}\\right) ={{}}& "
+    body = head + " \\\\\n&+ ".join(rows)
+    if eqs:
+        on = ",\\ ".join(f"{sp.latex(e)} = 0" for e in eqs)
+        body += f" \\\\\n&\\text{{(trên các đẳng thức }} {on}\\text{{)}}"
+    return "\n".join(["$$\\begin{aligned}", body, "\\end{aligned}$$"])
 
 
 def input_tex(problem):

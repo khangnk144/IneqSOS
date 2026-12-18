@@ -4,7 +4,7 @@ called nice -- unless it passes the same is_nice check the nice search uses,
 in which case it IS a nice proof and the result becomes PROVED."""
 from . import ordinary_incumbent, time_budget
 from .nice_solution import is_nice
-from .solve_result import Result
+from .solve_result import Result, proof_kind
 
 ORDINARY_SECONDS = 60       # cap of the extra ordinary search
 MIN_SEARCH_SECONDS = 1      # less time left than this: no new search
@@ -25,14 +25,30 @@ def add_ordinary_proof(res, search_ordinary, gens, log):
         found = _search_in_time_left(search_ordinary, log)
     if found is None or found.status != "PROVED":
         return
-    certs = ([found.certificate] if found.certificate is not None else []) \
-        + [c for _, c in found.branches]
-    if certs and all(is_nice(c, gens) for c in certs):
+    if _proof_is_nice(found, gens):
         log("Lời giải thường có hệ số đẹp: nhận làm lời giải đẹp")
         res.status, res.certificate = "PROVED", found.certificate
         res.branches, res.message = found.branches, found.message
+        res.proof = found.proof
     else:
         res.ordinary = found
+
+
+def _proof_is_nice(found, gens):
+    """The nice test on every certificate of the proof, whatever its kind."""
+    kind = proof_kind(found)
+    if kind == "artin_quotient":
+        from .artin_certificate import quotient_is_nice
+        return quotient_is_nice(found.proof, gens)
+    if kind == "conditional_quotient":
+        from .conditional_quotient import conditional_quotient_is_nice
+        return conditional_quotient_is_nice(found.proof, gens)
+    if kind == "sign_split":
+        certs = [found.proof.plus, found.proof.minus]
+    else:
+        certs = ([found.certificate] if found.certificate is not None
+                 else []) + [c for _, c in found.branches]
+    return bool(certs) and all(is_nice(c, gens) for c in certs)
 
 
 def _search_in_time_left(search_ordinary, log):

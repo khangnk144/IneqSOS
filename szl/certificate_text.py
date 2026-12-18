@@ -101,6 +101,85 @@ def format_certificate(cert, target_name="F", gens=None):
     return text
 
 
+QUOTIENT_NOTE = ("    (Mẫu là tổng bình phương, khác đa thức 0: có thể bằng 0 trên một "
+                 "tập có số chiều thấp hơn; tại đó F ≥ 0 theo tính liên tục.)")
+
+
+def _square_terms(squares):
+    """Legacy terms of WeightedSquare / ConditionalSquare (the hypothesis
+    factors of a conditional square become the term's weights)."""
+    from .certificate import Term
+    return [Term(s.coef, [(w, w, "") for w in getattr(s, "weights", ())],
+                 s.root) for s in squares]
+
+
+def squares_text(squares, joiner="\n    + "):
+    """A sum of weighted squares as printed factored terms."""
+    parts = [_term_text(t) for t in _square_terms(squares)]
+    return joiner.join(parts) if parts else "0"
+
+
+def format_quotient(quot, target_name="F"):
+    """F = [ sum a_i u_i^2 ] / [ sum b_j v_j^2 ] with the note on the
+    denominator's zeros."""
+    return (f"{target_name} = [ {squares_text(quot.num)} ]\n"
+            f"    / [ {squares_text(quot.den, ' + ')} ]\n{QUOTIENT_NOTE}")
+
+
+def format_conditional_quotient(quot, gens, target_name="F", problem=None):
+    """F = [ S ] / [ M ] with hypothesis factors, plus the density and
+    continuity argument with the interior point (given the problem: the
+    argument for equalities, != conditions, a denominator of F and concave
+    quadratic conditions too)."""
+    point = ", ".join(_s(v) for v in quot.witness)
+    names = ", ".join(_s(g) for g in gens)
+    head = (f"{target_name} = [ {squares_text(quot.num)} ]\n"
+            f"    / [ {squares_text(quot.den, ' + ')} ]\n")
+    from .conditional_quotient import plain_linear_problem, target_fraction
+    if problem is None or plain_linear_problem(problem):
+        return head + (
+            "    (Các thừa số không bình phương là điều kiện đề bài, ≥ 0 trên "
+            "miền. Mọi điều kiện tuyến tính và cùng dương tại "
+            f"({names}) = ({point}), nên miền lồi có phần trong; mẫu ≥ 0, "
+            "khác đa thức 0, nên > 0 trên một tập trù mật của miền; ở đó "
+            f"{target_name} ≥ 0, và {target_name} ≥ 0 trên cả miền theo "
+            "tính liên tục.)")
+    from .conditional_domain import is_affine
+    if problem.ineqs:
+        kind = "tuyến tính" if all(is_affine(i.poly, gens)
+                                   for i in problem.ineqs) else \
+            "tuyến tính hoặc bậc hai lõm (−Hessian nửa xác định dương)"
+        where = f"Mọi điều kiện {kind} và cùng dương tại ({names}) = ({point})"
+    else:
+        where = f"Không có điều kiện bất đẳng thức; lấy ({names}) = ({point})"
+    space = ""
+    if problem.eqs:
+        eqs = ", ".join(f"{_s(e)} = 0" for e in problem.eqs)
+        where += f", điểm này thỏa các đẳng thức {eqs}"
+        space = " trong không gian các đẳng thức"
+    holes = ""
+    frac = target_fraction(problem)
+    if problem.neqs or (frac is not None and not frac[1].is_number):
+        holes = (f" ({target_name} liên tục tại mọi điểm nó xác định; điều "
+                 "kiện ≠ chỉ bỏ bớt điểm khỏi miền)")
+    identity = " (đẳng thức mẫu·F = tử đúng trên các đẳng thức)" \
+        if problem.eqs else ""
+    return head + (
+        "    (Các thừa số không bình phương là điều kiện đề bài, ≥ 0 trên "
+        f"miền. {where}, nên miền lồi có phần trong{space}; mẫu ≥ 0, khác "
+        f"đa thức 0{space}, nên > 0 trên một tập trù mật của miền; ở đó "
+        f"{target_name} ≥ 0{identity}, và {target_name} ≥ 0 trên cả miền "
+        f"theo tính liên tục{holes}.)")
+
+
+def quotient_equality_condition(quot):
+    """Where M != 0: equality iff every numerator square vanishes (or, for a
+    conditional square, one of its hypothesis factors)."""
+    from .certificate import Certificate, sum_of_terms
+    den = sum_of_terms(Certificate(_square_terms(quot.den)))
+    return equality_condition(Certificate(_square_terms(quot.num), den=den))
+
+
 def equality_condition(cert):
     """Equality iff, for each term with lambda > 0, W = 0 or q = 0."""
     clauses, names = [], _names(cert)

@@ -115,6 +115,40 @@ Every run also writes:
   hypothesis. It is displayed in this original form.
 - **Time budget.** The search stops cleanly with `UNKNOWN` instead of running
   without bound.
+- **Opt-in routes (off by default).** They run only when asked for, and
+  with them off nothing changes:
+  - `--split`, sign split. The program proves F ≥ 0 twice, once assuming
+    C ≥ 0 and once assuming C ≤ 0. Together the two cases cover every point.
+    The cut C is taken from the negative terms of F, such as `x*y`. When
+    none of these works on a problem without conditions, an alternating
+    SDP proposes new cuts. When possible the two cases are then merged
+    into one identity M · F = S, with M and S sums of squares times
+    conditions. The merge is kept only if it is checked in one of two ways:
+    - the domain is convex with interior points: conditions that are linear
+      or concave quadratics (such as `1 - x^2 - y^2 >= 0`), linear
+      equalities, `!=` conditions, a fraction F, or no condition at all.
+      The checker finds a strict interior point and verifies the identity
+      on the subspace of the equalities. Since M ≥ 0 and M is not the zero
+      polynomial there, M > 0 on a dense set, F = S / M ≥ 0 there, and
+      F ≥ 0 on the whole domain by continuity;
+    - on any other domain (for example `x*y >= 0` or `x*y*z = 1`): M is
+      shown > 0 on the domain (except possibly at the origin, which is
+      checked directly), so the merge is an ordinary certificate with
+      denominator M, checked by the usual checker.
+
+    Otherwise the two cases are kept.
+  - `--artin`, SOS quotient (Artin). For a polynomial with no conditions,
+    the program looks for M · F = S, with M ≠ 0 and S explicit sums of
+    squares. Since F = S / M ≥ 0 wherever M ≠ 0, F ≥ 0 everywhere by
+    continuity. M is either (Σ x²)^d or found by the SDP. The SDP solution
+    is turned into exact rationals.
+  - `--shorter`, after a proof is found. The program tries small fixed
+    multipliers such as `x`, `x + y` or `a + b + c`, and keeps a proof only
+    if it has fewer terms. This adds at most 60 s.
+
+  The new proofs are checked exactly, like every other certificate. The
+  sign split, the quotient and the shorter proof each have their own
+  checker.
 
 ---
 
@@ -147,7 +181,9 @@ Double-click **`run-sos-interactive.bat`**. It asks for:
 - nice mode;
 - a time limit (Enter = default);
 - whether to use Schur (Enter = no);
-- whether to look for a Σ_cyc form (Enter = no).
+- whether to look for a Σ_cyc form (Enter = no);
+- whether to try the sign split, the SOS quotient and the shorter proof
+  (`--split`, `--artin`, `--shorter`; Enter = no).
 
 The batch file expects the virtual environment in `sos-env/`.
 
@@ -168,6 +204,9 @@ python sui-sos.py --vars "a,b,c" \
 | `--time-limit S` | time limit in seconds (`0` = none; nice mode defaults to 600) |
 | `--schur` | allow Schur's inequality as a lemma (variables ≥ 0) |
 | `--cyc` | look for a symmetric/cyclic certificate, displayed with Σ_cyc |
+| `--split` | also try a sign split C ≥ 0 / C ≤ 0 (opt-in, slower) |
+| `--artin` | also try an SOS quotient M·F = S (opt-in; no conditions, needs `cvxpy`) |
+| `--shorter` | after a proof, look for a shorter one with a small multiplier (opt-in, ≤ 60 s) |
 | `--tier N` | maximum LP tier (1–4) |
 | `--quiet` | do not print the search log |
 
@@ -184,6 +223,17 @@ no extra cost. Only without one does a new ordinary search run, inside
 `--time-limit`: it needs at least 1 s left and uses at most what is left,
 capped at 60 s (60 s when there is no limit). If the ordinary proof happens
 to have nice coefficients, the result is `PROVED`.
+
+`--split` and `--artin` run only after every default route has failed. They
+are meant for problems the default search leaves `UNKNOWN`. Delzell's form
+is one: both routes prove it, and the default search does not. Each one
+stops after
+at most 120 s. Under a time limit, the default routes would use all of it,
+so when one of these routes can run on the problem, 40 % of the limit is
+kept for it: at most 120 s per route. `--artin` runs only on problems
+without conditions, and on any other problem it keeps nothing. With no
+limit nothing is kept back. `--shorter` only changes problems that are
+already proved.
 
 On Windows consoles, set `PYTHONIOENCODING=utf-8`, because the program's
 messages are in Vietnamese.
@@ -202,6 +252,7 @@ parse → preprocess (positive denominator, homogenise, scale)
              → exact rounding → exact LDLᵀ
       → new roots from the LP's Farkas separator, LP solved again
       → strategies: multipliers M·F, lemmas, case split, radical variables
+      → opt-in: sign split C ≥ 0 / C ≤ 0, SOS quotient M·F = S, shorter proof
       → merge squares, drop dependent terms → independent exact verification
       → text / Maple / LaTeX
 ```
@@ -240,6 +291,7 @@ Benchmark (63 held-out problems, each in its own process):
 
 ```bash
 python benchmarks/run_benchmark.py --label NAME --time-limit 60
+python benchmarks/run_benchmark.py --label NAME --flags split,artin,shorter
 python benchmarks/run_benchmark.py --compare benchmarks/results/A.json benchmarks/results/B.json
 ```
 
@@ -275,6 +327,12 @@ This project would not exist without the following work.
 - **R. G. Bland**, *New finite pivoting rules for the simplex method*,
   Mathematics of Operations Research 2 (1977). doi:10.1287/moor.2.2.103. Exact
   phase-I simplex.
+- **A. A. Ahmadi, S. Dash, Y. Hua and B. Stellato**, *Disjunctive Sum of
+  Squares*, arXiv:2605.28674 (2026). Sign splits and the alternating SDP
+  that proposes cuts.
+- **V. Magron and M. Safey El Din**, *On Exact Reznick, Hilbert-Artin and
+  Putinar's Representations*, arXiv:1811.10062. Reznick denominators and
+  the exact rounding of SOS quotients.
 - **S. Diamond and S. Boyd**, *CVXPY: A Python-embedded modeling language for
   convex optimization*, JMLR 17 (2016). **B. O'Donoghue, E. Chu, N. Parikh and
   S. Boyd**, *Conic optimization via operator splitting and homogeneous
