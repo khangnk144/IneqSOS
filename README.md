@@ -310,10 +310,6 @@ This project would not exist without the following work.
   Guangdong University of Education 33(3) (2013), 32–35. The `lpsolve`
   procedure, a simplified simplex method on which `lpsos` is built;
   `szl/lpsolve_heuristic.py` re-implements it.
-- **LIU Bao-qian** (刘保乾), *多项式非负分拆算法的若干改进和补充* (Improved
-  methods of nonnegative decomposition algorithms for polynomials), Journal
-  of Shantou University (Natural Science) 28(3) (2013), 18–28. Related work:
-  the `agl2012_lsos` decomposition program built on `lpsolve`.
 - **Nguyễn Quốc Anh**, *Chứng minh bất đẳng thức bằng phương pháp phân tích
   bình phương với sự trợ giúp của máy vi tính* (Proving inequalities by
   sum-of-squares decomposition with the help of a computer), Tạp chí
