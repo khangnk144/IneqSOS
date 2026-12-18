@@ -1,4 +1,5 @@
-"""Python port of the Maple procedure in lpsolve.txt (SUI step 5).
+"""Python reimplementation of the LP heuristic in SUI Zhen-lin's Maple
+`lpsos` program (its `lpsolve` procedure, step 5 of the SUI method).
 
 Finds lambda >= 0 with  const_i + sum_j a_ij lambda_j = 0  for every row.
 Exact Fraction arithmetic.  Faithful to the Maple rules:
@@ -9,7 +10,7 @@ Exact Fraction arithmetic.  Faithful to the Maple rules:
     negative coefficient closest to 0 (none -> contradiction);
   * repair loop: take the most negative basic constant, pivot on its largest
     positive coefficient.
-Fixes required by the spec (section 17): one pivot per iteration with
+Changes from the Maple version: one pivot per iteration with a
 smallest-index tie break, the table is recomputed after every pivot, and a
 repeated basis is reported as CYCLE instead of looping until the budget.
 """
